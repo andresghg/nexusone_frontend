@@ -78,6 +78,9 @@ describe.skipIf(!hasPglite)('Impuesto en lote contra Postgres real', () => {
         created_at timestamptz not null default now(), updated_at timestamptz not null default now());
       create table public.product_categories (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
         name text not null, created_at timestamptz not null default now(), unique (organization_id, id), unique (organization_id, name));
+      create table public.organization_modules (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
+        module_key text not null, enabled boolean not null default true, settings jsonb not null default '{}'::jsonb,
+        created_at timestamptz not null default now());
       create table public.products (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
         category_id uuid, sku text not null, barcode text, name text not null, description text, unit text not null default 'un',
         price numeric(14,2) not null default 0, cost numeric(14,2) not null default 0, min_stock numeric(14,3) not null default 0,

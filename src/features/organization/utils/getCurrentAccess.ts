@@ -3,13 +3,15 @@ import { cache } from 'react'
 import { redirect } from 'next/navigation'
 import type { Permission } from '@/types/navigation'
 import { organizationRepository } from '../services/OrganizationRepository'
-import { resolvePermissions } from '../permissions'
+import { buildModuleAccessMap } from '@/features/subscriptions/utils/moduleAccessMap'
+import { resolvePermissionsWithAccess } from '../permissions'
 import { getActiveOrganization } from './getActiveOrganization'
 
 export const getCurrentAccess = cache(async (slug: string) => {
   const { user, organization } = await getActiveOrganization(slug)
-  const modules = await organizationRepository.findEnabledModuleKeys(organization.id)
-  return { user, organization, permissions: resolvePermissions(organization.role, modules) }
+  const moduleRecords = await organizationRepository.findModules(organization.id)
+  const permissions = resolvePermissionsWithAccess(organization.role, buildModuleAccessMap(moduleRecords, new Date()))
+  return { user, organization, permissions, moduleRecords }
 })
 
 export async function requirePermission(slug: string, permission: Permission) {

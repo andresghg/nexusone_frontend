@@ -29,7 +29,7 @@ function setup(memberships: OrganizationWithRole[] = []) {
     slugExists: vi.fn().mockResolvedValue(false),
     create: vi.fn().mockResolvedValue({ id: 'org-new', slug: 'x' }),
     update: vi.fn(),
-    findEnabledModuleKeys: vi.fn(),
+    findModules: vi.fn(),
   } satisfies IOrganizationRepository
 
   return { repo, service: new OrganizationService(repo) }

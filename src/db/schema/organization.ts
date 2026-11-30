@@ -45,6 +45,8 @@ export const organizationModules = pgTable("organization_modules", {
   moduleKey: text("module_key").notNull(),
   enabled: boolean("enabled").notNull().default(true),
   settings: jsonb("settings").notNull().default(sql`'{}'::jsonb`),
+  // Hasta cuándo está pagado el módulo. null = sin vencimiento (empresas anteriores al cobro)
+  paidUntil: timestamp("paid_until", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

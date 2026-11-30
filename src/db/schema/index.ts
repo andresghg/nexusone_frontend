@@ -1,6 +1,7 @@
 import { organizations, organizationMembers, organizationModules, organizationInvitations } from "./organization";
 import { profiles } from "./auth";
 import { productCategories, products, stockMovements } from "./inventory";
+import { moduleOrders } from "./payments";
 import { billingSettings, customers, invoiceCounters, invoicePayments, invoices, invoiceItems } from "./billing";
 
 export {
@@ -18,4 +19,5 @@ export {
     invoices,
     invoiceItems,
     invoicePayments,
+    moduleOrders,
 }   

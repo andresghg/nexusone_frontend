@@ -8,6 +8,8 @@ import { productService } from '@/features/inventory/services/ProductService'
 import { profileService } from '@/features/profile/services/ProfileService'
 import { notificationService } from '@/features/notifications/services/NotificationService'
 import { buildNotifications } from '@/features/notifications/utils/buildNotifications'
+import { buildSubscriptionAlerts } from '@/features/subscriptions/utils/subscriptionAlerts'
+import { buildSubscriptionOverview } from '@/features/subscriptions/utils/subscriptionOverview'
 import type { CurrentUser } from '@/shared/types/CurrentUser'
 
 export default async function OrganizationLayout({
@@ -20,7 +22,7 @@ export default async function OrganizationLayout({
   const { slug } = await params
 
   // Usuario autenticado, organización actual y permisos.
-  const { user, organization, permissions } =
+  const { user, organization, permissions, moduleRecords } =
     await getCurrentAccess(slug)
 
   // Consultas independientes en paralelo.
@@ -52,6 +54,13 @@ export default async function OrganizationLayout({
   // Avisos de la campana: derivados del estado actual (vencidas, por vencer, stock bajo)
   const notifications = buildNotifications({ basePath: `/dashboard/${slug}`, lowStockCount, due })
 
+  // Estado de la suscripción: avisos de gracia, solo lectura o pago por vencer
+  const subscriptionAlerts = buildSubscriptionAlerts(buildSubscriptionOverview(moduleRecords, new Date()), {
+    basePath: `/dashboard/${slug}`,
+    canPay: organization.role === 'owner',
+    canView: permissions.includes('config.suscripcion.read'),
+  })
+
   return (
     <DashboardShell
       slug={slug}
@@ -65,6 +74,7 @@ export default async function OrganizationLayout({
       currentUser={currentUser}
       lowStockCount={lowStockCount}
       notifications={notifications}
+      subscriptionAlerts={subscriptionAlerts}
     >
       {children}
     </DashboardShell>

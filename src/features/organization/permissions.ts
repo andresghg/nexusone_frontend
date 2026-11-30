@@ -1,3 +1,4 @@
+import type { ModuleAccess } from '@/features/subscriptions/types/subscription'
 import { PERMISSIONS, type Permission } from '@/types/navigation'
 
 export const ORGANIZATION_ROLES = ['owner', 'admin', 'member'] as const
@@ -23,7 +24,7 @@ export const ROLE_PERMISSIONS: Record<OrganizationRole, readonly Permission[]> =
 }
 
 // Módulos que no se activan ni desactivan por empresa
-const ALWAYS_ON = new Set(['dashboard', 'config'])
+export const ALWAYS_ON = new Set(['dashboard', 'config'])
 
 export function resolvePermissions(
   role: string,
@@ -33,6 +34,32 @@ export function resolvePermissions(
   return granted.filter((permission) => {
     const moduleKey = permission.split('.')[0] // 'pos.inventario.read' → 'pos'
     return ALWAYS_ON.has(moduleKey) || enabledModules.includes(moduleKey)
+  })
+}
+
+/**
+ * Igual que resolvePermissions, pero con el estado de pago de cada módulo:
+ * - active / grace → todos los permisos del rol en ese módulo.
+ * - read_only      → solo los de lectura (`.read`): se puede ver y exportar, no crear, editar ni anular.
+ * - off o ausente  → ninguno.
+ */
+export function resolvePermissionsWithAccess(
+  role: string,
+  access: Readonly<Record<string, Pick<ModuleAccess, 'state'> | undefined>>,
+): Permission[] {
+  const granted = ROLE_PERMISSIONS[role as OrganizationRole] ?? []
+  return granted.filter((permission) => {
+    const moduleKey = permission.split('.')[0]
+    if (ALWAYS_ON.has(moduleKey)) return true
+    switch (access[moduleKey]?.state) {
+      case 'active':
+      case 'grace':
+        return true
+      case 'read_only':
+        return permission.endsWith('.read')
+      default:
+        return false
+    }
   })
 }
 

@@ -36,6 +36,7 @@ export const PERMISSIONS = [
   'finanzas.reportes.read',
   'config.empresa.read',
   'config.usuarios.read',
+  'config.suscripcion.read',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]

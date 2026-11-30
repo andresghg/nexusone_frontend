@@ -2,7 +2,8 @@
 
 Aplicación web de NexusOne: un ERP donde cada usuario puede gestionar una o varias empresas, cada una con sus
 miembros, roles, módulos habilitados y datos aislados. Hoy incluye **facturación (con notas de crédito), clientes,
-inventario, reportes con exportación a PDF/Excel y un panel de inicio con datos reales**.
+inventario, reportes con exportación a PDF/Excel y un panel de inicio con datos reales**. Los módulos se
+activan por pago, por empresa (ver *Activación de módulos*).
 
 ## Stack
 
@@ -29,6 +30,8 @@ npm run dev                  # http://localhost:3000
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Cliente y servidor | Clave pública (publishable); nunca la `service_role` |
 | `NEXT_PUBLIC_SITE_URL` | Redirecciones de auth | Por defecto `http://localhost:3000` |
 | `APP_NAME` | Título de las páginas | |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | Landing: correo para pedir un módulo a medida | Opcional. Vacío = el botón lleva a crear cuenta en vez de abrir el correo |
+| `PAYMENT_PROVIDER` | Pasarela de pago | `fake` (por defecto, **solo en desarrollo**: no cobra nada). En producción, sin una pasarela real configurada, el pago en línea queda apagado |
 
 ### Scripts
 
@@ -58,6 +61,7 @@ Organización **por features (dominio)**. Las rutas en `app/` solo componen feat
 app/                              Rutas (App Router), sin lógica propia
 ├── auth/                          login, registro, recuperar contraseña
 ├── invitacion/[token]/            aceptar una invitación por enlace
+├── page.tsx                       landing pública del producto (`/`)
 ├── nueva-empresa/                 crear empresas adicionales
 └── dashboard/[slug]/              Todo cuelga de la empresa (slug en la URL)
     ├── layout.tsx                  Sesión, permisos, empresas, avisos → monta el shell
@@ -67,7 +71,7 @@ app/                              Rutas (App Router), sin lógica propia
     └── configuracion/{empresa,facturacion,usuarios}/
 
 src/
-├── features/<dominio>/            auth · billing · customers · inventory · notifications ·
+├── features/<dominio>/            auth · billing · customers · inventory · notifications · subscriptions ·
 │   ├── action/                      organization · profile · reports · dashboard
 │   ├── components/
 │   ├── schemas/                   Zod: lo que entra
@@ -109,6 +113,55 @@ Server Action  →  Service  →  Repository
 - Los documentos emitidos son **inmutables** (lo exigen triggers en la base); se corrigen con notas de crédito.
 - Fechas y números se formatean con la **zona horaria, idioma y moneda de la empresa**, no los del servidor.
 - Son documentos **internos**, no tributarios electrónicos (sin integración con el SII).
+
+### Landing (`/`)
+
+Página pública del producto (`src/features/landing/`). Su idea es la adaptabilidad: un selector de negocio que rearma el
+menú y resalta lo "A medida" (lo que habría que construir). Los textos y los módulos que declara disponibles están
+protegidos por tests contra `config/navigation.ts`: si un módulo figura "Pronto", la landing no puede ofrecerlo.
+Nombre y eslogan viven en `src/config/site.ts` (el nombre es provisional).
+
+### Activación de módulos por pago
+
+Se vende por **grupo de módulos** (POS, Gestión, Finanzas), con pago mensual **por empresa**; el catálogo y los
+precios viven en `src/features/subscriptions/catalog.ts` (⚠ hoy son valores provisionales). Cada módulo de cada
+empresa tiene un `paid_until`; el estado se calcula con la fecha, sin procesos programados:
+
+- antes del vencimiento → **activo**; durante `GRACE_DAYS` (5) después → **gracia** (funciona completo, con aviso);
+  pasada la gracia → **solo lectura** (permisos `.read`: se ve y se exporta, no se crea ni se anula).
+- `paid_until` nulo = sin vencimiento (empresas anteriores al cobro).
+- El total lo calcula **siempre el servidor** (`buildQuote`); las órdenes (`module_orders`) guardan una foto de lo
+  cobrado y no se pueden editar ni borrar. La pasarela se conectará detrás de una interfaz, con confirmación idempotente.
+
+- **Permisos con vigencia:** `AccessService` y `getCurrentAccess` calculan los permisos con el estado de cada módulo
+  (`resolvePermissionsWithAccess`): activo o en gracia → completos; solo lectura → solo `.read`; sin contratar → ninguno.
+  El panel y la configuración siempre quedan disponibles, para poder entrar a contratar.
+- **Empresas nuevas** nacen sin módulos (o con prueba gratis si `TRIAL_DAYS` > 0) y los contratan desde
+  *Configuración → Suscripción* (`/configuracion/suscripcion`, permiso `config.suscripcion.read`: propietario y
+  administradores la ven; solo el propietario contrata).
+- **Banner:** un aviso sobre el contenido cuando un módulo está en gracia, en solo lectura, por vencer (7 días) o
+  cuando la empresa aún no tiene módulos activos (`buildSubscriptionAlerts`).
+- `organization_modules` no tiene restricción única `(organization_id, module_key)`: el cálculo de vigencia tolera filas
+  repetidas (gana la más favorable) y el pago no debe depender de esa restricción.
+
+### Pago en línea
+
+Flujo: la persona marca módulos y período → `startCheckoutAction` (solo el propietario) crea una **orden** con el total
+calculado en el servidor → se la envía a la página de pago del proveedor → el proveedor avisa → `PaymentService.confirm`
+activa los módulos y extiende `paid_until`.
+
+- **La pasarela es un adaptador** (`PaymentProvider`, en `src/features/subscriptions/payments/`): crear el cobro y verificar
+  y traducir el aviso. Para conectar una real (Flow, Webpay, Mercado Pago…) se escribe su adaptador y se registra en
+  `providers.ts`; el aviso llega a `POST /api/pagos/<proveedor>`.
+- **Confirmación idempotente y atómica** (`ModuleOrderRepository.settle`): una transacción con la orden bloqueada
+  (`FOR UPDATE`). Solo se activa si el proveedor, la referencia, el monto y la moneda coinciden **exactamente** con la
+  orden; repetir un aviso no suma tiempo dos veces; un rechazo tardío no deshace un pago; un pago aprobado de una orden ya
+  cerrada no activa nada y queda en el registro para revisión. Si algo falla a mitad, no queda nada a medias.
+- **Proveedor simulado (desarrollo):** `/pago/simulado/<orden>` permite aprobar o rechazar. Nunca se activa en
+  producción, ni pidiéndolo (`resolvePaymentProvider`), y su ruta de aviso responde 404.
+- Un módulo **sin vencimiento no se cobra** ni se vuelve temporal por pagar.
+- Las devoluciones de dinero (reembolsos) no están implementadas: se gestionan en la pasarela y fuera del sistema.
+- PGlite no prueba la carrera real entre dos avisos simultáneos (`FOR UPDATE`): se comprueba a mano con dos sesiones.
 
 ### Avisos (campana de notificaciones)
 

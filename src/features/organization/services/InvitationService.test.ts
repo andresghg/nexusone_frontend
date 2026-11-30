@@ -27,7 +27,7 @@ function setup(actorRole?: string) {
     slugExists: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
-    findEnabledModuleKeys: vi.fn(),
+    findModules: vi.fn(),
   } satisfies IOrganizationRepository
 
   return { invitations, organizations, service: new InvitationService(invitations, organizations) }

@@ -1,9 +1,9 @@
 import { useCallback, useEffect } from 'react'
 import { useLocalStorageValue } from '@/hooks/use-local-storage-value'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { THEME_KEY } from '@/lib/theme-script'
 
 type Theme = 'light' | 'dark'
-const THEME_KEY = 'nexus.theme'
 
 /**
  * Dark mode por clase (`document.documentElement.classList`).

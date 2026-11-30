@@ -1,5 +1,6 @@
 import type { Permission } from '@/types/navigation'
-import { resolvePermissions } from '../permissions'
+import { buildModuleAccessMap } from '@/features/subscriptions/utils/moduleAccessMap'
+import { resolvePermissionsWithAccess } from '../permissions'
 import { organizationRepository, type IOrganizationRepository } from './OrganizationRepository'
 
 export type Access = {
@@ -14,18 +15,22 @@ export interface IAccessResolver {
 }
 
 export class AccessService implements IAccessResolver {
-  constructor(private organizations: IOrganizationRepository) {}
+  constructor(
+    private organizations: IOrganizationRepository,
+    private now: () => Date = () => new Date(),
+  ) {}
 
-  // Rol en ESA empresa + módulos activos de ESA empresa = permisos efectivos.
+  // Rol en ESA empresa + estado de pago de cada módulo de ESA empresa = permisos efectivos:
+  // módulo activo o en gracia → completo; vencido → solo lectura; sin contratar → nada.
   async resolve(userId: string, organizationId: string): Promise<Access | null> {
     const membership = await this.organizations.findByUserAndId(userId, organizationId)
     if (!membership) return null
 
-    const modules = await this.organizations.findEnabledModuleKeys(membership.id)
+    const modules = await this.organizations.findModules(membership.id)
     return {
       organizationId: membership.id,
       role: membership.role,
-      permissions: resolvePermissions(membership.role, modules),
+      permissions: resolvePermissionsWithAccess(membership.role, buildModuleAccessMap(modules, this.now())),
     }
   }
 

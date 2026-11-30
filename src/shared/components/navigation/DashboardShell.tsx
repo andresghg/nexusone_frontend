@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils'
 import type { OrganizationOption } from '@/shared/components/navigation/OrganizationSwitcher'
 import type { CurrentUser } from '@/shared/types/CurrentUser'
 import type { AppNotification } from '@/features/notifications/types/notification'
+import { SubscriptionBanner } from '@/features/subscriptions/components/SubscriptionBanner'
+import type { SubscriptionAlert } from '@/features/subscriptions/types/subscription'
 import { usePathname } from 'next/navigation'
 import { isBranch, type Permission, type NavigationGroup, type NavigationItem } from '@/types/navigation'
 
@@ -40,9 +42,10 @@ interface DashboardShellProps {
   currentUser: CurrentUser
   lowStockCount: number
   notifications: AppNotification[]
+  subscriptionAlerts: SubscriptionAlert[]
 }
 
-export function DashboardShell({ slug, organizations, canCreateOrganization, permissions, children, currentUser, lowStockCount, notifications }: DashboardShellProps) {
+export function DashboardShell({ slug, organizations, canCreateOrganization, permissions, children, currentUser, lowStockCount, notifications, subscriptionAlerts }: DashboardShellProps) {
   const basePath = `/dashboard/${slug}`
   const { theme, toggleTheme } = useTheme()
   const pathname = usePathname()
@@ -112,6 +115,12 @@ export function DashboardShell({ slug, organizations, canCreateOrganization, per
             currentUser={currentUser}
             notifications={notifications}
           />
+
+          {subscriptionAlerts.length > 0 && (
+            <div className="px-4 pt-4 md:px-6 lg:px-8">
+              <SubscriptionBanner alerts={subscriptionAlerts} />
+            </div>
+          )}
 
           <main id="main-content" className="flex-1 p-4 md:p-6 lg:p-8">
             {children}

@@ -116,6 +116,9 @@ describe.skipIf(!hasPglite)('Reportes contra Postgres real', () => {
       create table public.organizations (id uuid primary key default gen_random_uuid(), name text not null, slug text not null unique, owner_user_id uuid,
         legal_name text, tax_id text, business_activity text, address text, commune text, region text, phone text, contact_email text,
         created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+      create table public.organization_modules (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
+        module_key text not null, enabled boolean not null default true, settings jsonb not null default '{}'::jsonb,
+        created_at timestamptz not null default now());
       create table public.products (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
         category_id uuid, sku text not null, barcode text, name text not null, description text, unit text not null default 'un',
         price numeric(14,2) not null default 0, cost numeric(14,2) not null default 0, min_stock numeric(14,3) not null default 0,

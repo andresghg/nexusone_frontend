@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PERMISSIONS } from '@/types/navigation'
-import { resolvePermissions } from './permissions'
+import { resolvePermissions, resolvePermissionsWithAccess } from './permissions'
 
 const ALL_MODULES = ['pos', 'gestion', 'finanzas']
 
@@ -76,5 +76,56 @@ describe('resolvePermissions', () => {
     expect(resolvePermissions('owner', ALL_MODULES)).toContain('pos.facturacion.adjust')
     expect(resolvePermissions('admin', ALL_MODULES)).toContain('pos.facturacion.adjust')
     expect(resolvePermissions('member', ALL_MODULES)).not.toContain('pos.facturacion.adjust')
+  })
+})
+
+describe('resolvePermissionsWithAccess', () => {
+  const state = (s: 'active' | 'grace' | 'read_only' | 'off') => ({ state: s })
+  const all = { pos: state('active'), gestion: state('active'), finanzas: state('active') }
+
+  it('con todo activo equivale a resolvePermissions', () => {
+    for (const role of ['owner', 'admin', 'member']) {
+      expect(resolvePermissionsWithAccess(role, all)).toEqual(resolvePermissions(role, ALL_MODULES))
+    }
+  })
+
+  it('en gracia funciona completo', () => {
+    expect(resolvePermissionsWithAccess('owner', { ...all, pos: state('grace') })).toEqual([...PERMISSIONS])
+  })
+
+  it('en solo lectura quedan únicamente los permisos de lectura de ese módulo', () => {
+    const perms = resolvePermissionsWithAccess('owner', { ...all, pos: state('read_only') })
+    expect(perms).toContain('pos.facturacion.read')
+    expect(perms).toContain('pos.inventario.read')
+    expect(perms).toContain('pos.clientes.read')
+    for (const blocked of ['pos.facturacion.create', 'pos.facturacion.void', 'pos.facturacion.configure', 'pos.facturacion.adjust', 'pos.clientes.write', 'pos.inventario.write'] as const) {
+      expect(perms).not.toContain(blocked)
+    }
+  })
+
+  it('solo lectura en un módulo no afecta a los demás', () => {
+    const perms = resolvePermissionsWithAccess('owner', { ...all, pos: state('read_only') })
+    expect(perms).toContain('finanzas.reportes.read')
+    expect(perms).toContain('gestion.tareas.read')
+  })
+
+  it('un módulo apagado o ausente no da ningún permiso', () => {
+    const perms = resolvePermissionsWithAccess('owner', { pos: state('off'), gestion: undefined })
+    expect(perms.filter((p) => !p.startsWith('dashboard.') && !p.startsWith('config.'))).toEqual([])
+  })
+
+  it('el panel y la configuración siguen disponibles aunque no se pague nada: así se puede entrar a pagar', () => {
+    const perms = resolvePermissionsWithAccess('owner', {})
+    expect(perms).toEqual(expect.arrayContaining(['dashboard.read', 'config.empresa.read', 'config.usuarios.read']))
+  })
+
+  it('un miembro no gana permisos que su rol no tiene, ni en gracia', () => {
+    const perms = resolvePermissionsWithAccess('member', all)
+    expect(perms).not.toContain('pos.facturacion.void')
+    expect(perms).not.toContain('finanzas.reportes.read')
+  })
+
+  it('un rol desconocido no recibe nada', () => {
+    expect(resolvePermissionsWithAccess('hacker', all)).toEqual([])
   })
 })

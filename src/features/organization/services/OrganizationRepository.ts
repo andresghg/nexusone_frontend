@@ -2,9 +2,9 @@ import 'server-only'
 import { eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { organizations, organizationMembers, organizationModules } from '@/db/schema'
-
-// Alinea estas claves con los grupos de config/navigation.ts
-export const INITIAL_MODULES = ['pos', 'gestion', 'finanzas'] as const
+import { TRIAL_DAYS } from '@/features/subscriptions/constants'
+import type { ModuleRecord } from '@/features/subscriptions/types/subscription'
+import { initialModuleRows } from '@/features/subscriptions/utils/trial'
 
 export type OrganizationData = {
   name: string
@@ -27,7 +27,8 @@ export interface IOrganizationRepository {
   findByUserAndId(userId: string, organizationId: string): Promise<OrganizationWithRole | undefined>
   slugExists(slug: string): Promise<boolean>
   create(input: OrganizationData & { slug: string; ownerUserId: string }): Promise<{ id: string; slug: string }>
-  findEnabledModuleKeys(organizationId: string): Promise<string[]>
+  /** Todos los módulos guardados de la empresa, con hasta cuándo están pagados. */
+  findModules(organizationId: string): Promise<ModuleRecord[]>
   update(id: string, data: OrganizationData): Promise<void>
   findAllByUserId(userId: string): Promise<OrganizationWithRole[]>
   findByUserAndSlug(userId: string, slug: string): Promise<OrganizationWithRole | undefined>
@@ -57,9 +58,13 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
         .values({ organizationId: org.id, userId: input.ownerUserId, role: 'owner' })
         .onConflictDoNothing()
 
-      await tx.insert(organizationModules).values(
-        INITIAL_MODULES.map((moduleKey) => ({ organizationId: org.id, moduleKey })),
-      )
+      // Sin prueba gratis la empresa nace sin módulos: se contratan desde Suscripción
+      const modules = initialModuleRows(new Date(), TRIAL_DAYS)
+      if (modules.length > 0) {
+        await tx.insert(organizationModules).values(
+          modules.map((module) => ({ organizationId: org.id, moduleKey: module.moduleKey, paidUntil: module.paidUntil })),
+        )
+      }
       return org
     })
   }
@@ -72,12 +77,15 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
     return !!row
   }
 
-  async findEnabledModuleKeys(organizationId: string) {
-    const rows = await db.query.organizationModules.findMany({
-      where: { organizationId, enabled: true },
-      columns: { moduleKey: true },
-    })
-    return rows.map((r) => r.moduleKey)
+  async findModules(organizationId: string): Promise<ModuleRecord[]> {
+    return db
+      .select({
+        moduleKey: organizationModules.moduleKey,
+        enabled: organizationModules.enabled,
+        paidUntil: organizationModules.paidUntil,
+      })
+      .from(organizationModules)
+      .where(eq(organizationModules.organizationId, organizationId))
   }
 
   async update(id: string, data: OrganizationData) {
