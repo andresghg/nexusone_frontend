@@ -21,8 +21,8 @@ describe('BusinessAdapter', () => {
   it('al cargar muestra el primer negocio, con su módulo a medida resaltado como tal', () => {
     render(<BusinessAdapter />)
     expect((screen.getByRole('radio', { name: 'Clínica' }) as HTMLInputElement).checked).toBe(true)
-    expect(items()[0]).toBe('Agenda de pacientesA medida')
-    expect(screen.getByText(/Una consulta vive de su agenda/)).toBeTruthy()
+    expect(items()).toEqual(['AgendaDisponible', 'ClientesDisponible', 'Historial de atencionesA medida', 'FacturaciónDisponible'])
+    expect(screen.getByText(/La agenda y los clientes ya existen/)).toBeTruthy()
   })
 
   it('lo que existe dice "Disponible" y lo que no, "A medida": el significado va en el texto, no solo en el color', () => {
@@ -42,6 +42,15 @@ describe('BusinessAdapter', () => {
     expect(screen.queryByText('Agenda de pacientes')).toBeNull()
   })
 
+  it('la Agenda ya existe: se muestra como disponible, nunca como "a medida"', async () => {
+    const user = userEvent.setup()
+    render(<BusinessAdapter />)
+    for (const label of ['Clínica', 'Peluquería']) {
+      await user.click(screen.getByRole('radio', { name: label }))
+      expect(items().find((t) => t.startsWith('Agenda'))).toBe('AgendaDisponible')
+    }
+  })
+
   it('una tienda no necesita nada a medida: ningún módulo resaltado y se dice', async () => {
     const user = userEvent.setup()
     render(<BusinessAdapter />)
@@ -56,7 +65,8 @@ describe('BusinessAdapter', () => {
     screen.getByRole('radio', { name: 'Clínica' }).focus()
     await user.keyboard('{ArrowDown}')
     expect((screen.getByRole('radio', { name: 'Peluquería' }) as HTMLInputElement).checked).toBe(true)
-    expect(items()[0]).toBe('Agenda de citasA medida')
+    expect(items()).toContain('Comisiones por profesionalA medida')
+    expect(items()[0]).toBe('AgendaDisponible')
   })
 
   it('anuncia el cambio a quien usa lector de pantalla (región en vivo)', () => {

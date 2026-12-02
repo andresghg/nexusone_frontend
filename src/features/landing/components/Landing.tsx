@@ -7,6 +7,7 @@ const AVAILABLE_NOW = [
   { name: 'Facturación', text: 'Emite documentos de venta, registra cobros completos o parciales y corrige con notas de crédito.' },
   { name: 'Clientes', text: 'Tu cartera de clientes ordenada y lista para usar al vender.' },
   { name: 'Inventario', text: 'Controla el stock, fija un mínimo por producto y recibe un aviso cuando se esté acabando.' },
+  { name: 'Agenda', text: 'Citas por día y por semana, con profesionales si los necesitas, aviso cuando dos se cruzan y su estado: atendida, cancelada o no asistió.' },
   { name: 'Reportes', text: 'Ventas, productos más vendidos, cobros por forma de pago y cuentas por cobrar, con descarga en PDF y Excel.' },
 ] as const
 
@@ -51,8 +52,8 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
           <div className="max-w-xl space-y-5">
             <h1 className="text-4xl font-semibold leading-[1.08] tracking-tight [text-wrap:balance] sm:text-5xl">El sistema de gestión que se adapta a tu empresa</h1>
             <p className="text-lg text-muted-foreground [text-wrap:pretty]">
-              Factura, controla tu inventario y revisa tus cobros desde hoy. ¿Tu negocio necesita algo que no existe, como una
-              agenda? Lo desarrollamos como un módulo más.
+              Factura, agenda citas, controla tu inventario y revisa tus cobros desde hoy. ¿Tu negocio necesita algo que no existe,
+              como las órdenes de trabajo de un taller? Lo desarrollamos como un módulo más.
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <Button asChild size="lg">
@@ -94,8 +95,8 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
                 Lo que no existe, lo construimos
               </h2>
               <p className="text-muted-foreground">
-                NexusOne está pensado para crecer con quien lo usa. Si tu empresa trabaja con algo que el sistema no tiene —una
-                agenda, reservas, órdenes de trabajo— se desarrolla como un módulo nuevo.
+                NexusOne está pensado para crecer con quien lo usa. Si tu empresa trabaja con algo que el sistema no tiene —órdenes
+                de trabajo, rutas de reparto, comisiones— se desarrolla como un módulo nuevo.
               </p>
             </div>
             <ol className="divide-y rounded-xl border">

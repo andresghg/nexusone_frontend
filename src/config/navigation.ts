@@ -88,13 +88,11 @@ export const navigationConfig: NavigationGroup[] = [
     label: 'Gestión',
     items: [
       {
-        id: 'calendario',
-        label: 'Calendario',
+        id: 'agenda',
+        label: 'Agenda',
         icon: CalendarDays,
-        href: `${DASHBOARD}/gestion/calendario`,
-        status: 'soon',
-        badge: { label: 'Pronto', variant: 'outline' },
-        permissions: ['gestion.calendario.read'],
+        href: `${DASHBOARD}/gestion/agenda`,
+        permissions: ['gestion.agenda.read'],
       },
       {
         id: 'tareas',

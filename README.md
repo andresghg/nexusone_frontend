@@ -71,7 +71,7 @@ app/                              Rutas (App Router), sin lógica propia
     └── configuracion/{empresa,facturacion,usuarios}/
 
 src/
-├── features/<dominio>/            auth · billing · customers · inventory · notifications · subscriptions ·
+├── features/<dominio>/            agenda · auth · billing · customers · inventory · notifications · subscriptions ·
 │   ├── action/                      organization · profile · reports · dashboard
 │   ├── components/
 │   ├── schemas/                   Zod: lo que entra
@@ -113,6 +113,26 @@ Server Action  →  Service  →  Repository
 - Los documentos emitidos son **inmutables** (lo exigen triggers en la base); se corrigen con notas de crédito.
 - Fechas y números se formatean con la **zona horaria, idioma y moneda de la empresa**, no los del servidor.
 - Son documentos **internos**, no tributarios electrónicos (sin integración con el SII).
+
+### Agenda (módulo Gestión)
+
+Citas de una empresa (`src/features/agenda/`), con **profesionales opcionales**: sin ninguno hay una sola agenda; con
+profesionales (una peluquería, una consulta con varios médicos) cada cita pertenece a uno y la agenda se filtra por él.
+- La hora se guarda como **instante** (`timestamptz`) y se interpreta en la **zona horaria de la empresa**
+  (`zonedTime.ts`): una hora que no existe por el cambio de hora se corre hacia adelante, y una que se repite vale la primera vez.
+- Una cita que **se cruza** con otra pendiente del mismo profesional no se guarda hasta confirmarlo (`allowOverlap`):
+  se avisa, no se bloquea (sobrecupo, dos sillas). Una cancelada libera el horario.
+- Estados: pendiente, atendida, cancelada, no asistió. No se atiende una cita futura; una cerrada se reabre antes de editarla.
+- Permisos `gestion.agenda.read` / `gestion.agenda.write`; con el módulo Gestión en solo lectura se ve pero no se modifica.
+- Los profesionales se archivan (no se borran) para conservar el historial.
+- **Pantalla** (`/dashboard/<slug>/gestion/agenda`): vista del **día** (lista) y de la **semana** (una sección por día, en 1, 2 o 4
+  columnas según el ancho), navegación entre días o semanas, filtro por profesional y la URL guarda el estado
+  (`?vista=semana&fecha=2026-11-28&profesional=<id>|sin`), así que se puede compartir y funciona con el botón "atrás".
+  La cita nueva parte con la próxima media hora si es hoy, o las 09:00 si es otro día.
+- La interfaz solo ofrece cambios de estado que el servidor aceptaría (misma regla, `checkStatusChange`), y selecciona
+  cliente (buscador de Clientes) solo si la persona puede ver Clientes; si no, escribe el nombre.
+- Para decidir más adelante: arrastrar y soltar citas (FullCalendar u otro) se podría sumar como una vista más sin tocar el
+  servicio ni la base de datos.
 
 ### Landing (`/`)
 

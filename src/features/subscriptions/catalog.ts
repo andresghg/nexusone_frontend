@@ -18,7 +18,7 @@ export const MODULE_CATALOG: Record<PaidModuleKey, ModuleCatalogEntry> = {
   gestion: {
     key: 'gestion',
     name: 'Gestión',
-    description: 'Calendario, tareas y mensajería',
+    description: 'Agenda, tareas y mensajería',
     monthlyPrice: 9990,
   },
   finanzas: {

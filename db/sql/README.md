@@ -10,6 +10,7 @@ esquema y para que los tests de integración (PGlite) tengan sobre qué correr.
 |---|---|---|
 | `001_billing.sql` | **No** | **Reconstrucción** (2026-11-20) del estado de la base antes de las notas de crédito: tablas de facturación, cobros, impuesto por producto, claves, índices, CHECK y triggers. Reemplaza a los antiguos `001`, `002` y `003`, que **ya se aplicaron** en producción pero no estaban en el repositorio. Está hecho a partir de `src/db/schema/billing.ts` y de las definiciones reales extraídas de la base. |
 | `004_credit_notes.sql` | Sí (**ya aplicado**) | Notas de crédito: columnas nuevas en `invoices`, triggers de topes e inmutabilidad. Idempotente y en una sola transacción. |
+| `006_agenda.sql` | Sí (**por aplicar**) | Agenda (módulo Gestión): tablas `agenda_resources` (profesionales, opcionales) y `appointments` (citas), con restricciones, claves foráneas compuestas `(organization_id, id)` hacia profesionales y clientes, y RLS activado sin políticas (solo el servidor las usa). Idempotente y en una sola transacción. Requiere `001` (clientes). |
 | `005_module_payments.sql` | Sí (**por aplicar**) | Activación de módulos mediante pago: columna `organization_modules.paid_until` (NULL = sin vencimiento, así que las empresas actuales no se bloquean) y tabla `module_orders` con restricciones, trigger que impide editar o borrar órdenes y RLS activado sin políticas (solo el servidor la usa). Idempotente y en una sola transacción. |
 
 > ⚠ **No ejecutes `001_billing.sql` en producción.** Esa base ya tiene todo lo que contiene y un `CREATE TABLE`

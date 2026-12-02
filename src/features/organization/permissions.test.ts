@@ -129,3 +129,30 @@ describe('resolvePermissionsWithAccess', () => {
     expect(resolvePermissionsWithAccess('hacker', all)).toEqual([])
   })
 })
+
+describe('permisos de la agenda', () => {
+  const all = { pos: { state: 'active' as const }, gestion: { state: 'active' as const }, finanzas: { state: 'active' as const } }
+
+  it('propietario y administrador leen y modifican la agenda; un miembro también (trabaja con las citas)', () => {
+    for (const role of ['owner', 'admin', 'member']) {
+      const perms = resolvePermissionsWithAccess(role, all)
+      expect(perms, role).toEqual(expect.arrayContaining(['gestion.agenda.read', 'gestion.agenda.write']))
+    }
+  })
+
+  it('con el módulo Gestión en solo lectura (pago vencido) se ve la agenda pero no se modifica', () => {
+    const perms = resolvePermissionsWithAccess('owner', { ...all, gestion: { state: 'read_only' as const } })
+    expect(perms).toContain('gestion.agenda.read')
+    expect(perms).not.toContain('gestion.agenda.write')
+  })
+
+  it('con Gestión apagado la agenda no existe', () => {
+    const perms = resolvePermissionsWithAccess('owner', { ...all, gestion: { state: 'off' as const } })
+    expect(perms.filter((p) => p.startsWith('gestion.'))).toEqual([])
+  })
+
+  it('ya no existe el permiso antiguo del calendario', () => {
+    expect(PERMISSIONS as readonly string[]).not.toContain('gestion.calendario.read')
+  })
+})
+

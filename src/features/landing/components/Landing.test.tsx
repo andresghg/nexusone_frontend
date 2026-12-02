@@ -50,6 +50,12 @@ describe('Landing · contenido honesto', () => {
     expect(terms).toEqual([...AVAILABLE_MODULES])
   })
 
+  it('la Agenda figura entre lo que ya se puede usar', () => {
+    render(<Landing signedIn={false} />)
+    const section = screen.getByRole('region', { name: 'Lo que ya puedes usar hoy' })
+    expect(within(section).getByText('Agenda').closest('div')!.textContent).toMatch(/profesionales/)
+  })
+
   it('no menciona como disponible nada de lo que figura "Pronto"', () => {
     const { container } = render(<Landing signedIn={false} />)
     const text = container.textContent ?? ''

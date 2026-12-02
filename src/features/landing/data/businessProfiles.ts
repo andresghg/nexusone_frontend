@@ -2,7 +2,7 @@
  * Módulos que ya se pueden usar hoy. Tiene que coincidir con la navegación real: un test lo comprueba, así la landing
  * no promete nada que el producto todavía marca como "Pronto".
  */
-export const AVAILABLE_MODULES = ['Facturación', 'Clientes', 'Inventario', 'Reportes'] as const
+export const AVAILABLE_MODULES = ['Facturación', 'Clientes', 'Inventario', 'Agenda', 'Reportes'] as const
 export type AvailableModule = (typeof AVAILABLE_MODULES)[number]
 
 export type ProfileModule = { name: string; kind: 'available' | 'custom' }
@@ -23,14 +23,14 @@ export const BUSINESS_PROFILES: BusinessProfile[] = [
   {
     id: 'clinica',
     label: 'Clínica',
-    modules: [custom('Agenda de pacientes'), have('Clientes'), have('Facturación'), have('Reportes')],
-    caption: 'Una consulta vive de su agenda. Hoy no existe en NexusOne: se desarrolla como módulo y aparece en tu menú.',
+    modules: [have('Agenda'), have('Clientes'), custom('Historial de atenciones'), have('Facturación')],
+    caption: 'La agenda y los clientes ya existen. El historial de atenciones no: se desarrolla como módulo y aparece en tu menú.',
   },
   {
     id: 'peluqueria',
     label: 'Peluquería',
-    modules: [custom('Agenda de citas'), have('Clientes'), have('Inventario'), have('Facturación')],
-    caption: 'Las citas y los turnos de cada profesional se construyen como módulo; el resto ya funciona.',
+    modules: [have('Agenda'), have('Clientes'), have('Inventario'), custom('Comisiones por profesional')],
+    caption: 'Las citas de cada profesional y el stock ya funcionan. Calcular comisiones no existe todavía: se construye según cómo las pagues.',
   },
   {
     id: 'taller',
