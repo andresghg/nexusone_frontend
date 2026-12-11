@@ -6,7 +6,7 @@ export const LUIS_ID = '44444444-4444-4444-8444-444444444444'
 export const NOW_ISO = '2026-11-28T15:10:00.000Z' // 12:10 en Santiago
 
 export const appointment = (over: Partial<AppointmentView> = {}): AppointmentView => ({
-  id: 'a-1', title: 'Control de rutina', status: 'scheduled', notes: '', contactName: '', customerId: null, customerName: null,
+  id: 'a-1', title: 'Control de rutina', status: 'scheduled', notes: '', contactName: '', contactPhone: '', customerId: null, customerName: null,
   resourceId: null, resourceName: null, resourceColor: null,
   startsAt: '2026-11-28T13:00:00.000Z', endsAt: '2026-11-28T13:45:00.000Z', // 10:00–10:45: ya empezó
   date: '2026-11-28', startTime: '10:00', endTime: '10:45', durationMinutes: 45, ...over,

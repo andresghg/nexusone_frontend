@@ -10,17 +10,24 @@ import {
   CreateAppointmentSchema,
   CreateResourceSchema,
   ListAppointmentsSchema,
+  ListRemindersSchema,
+  SaveReminderTemplateSchema,
+  SaveHoursSchema,
   SetAppointmentStatusSchema,
   SetResourceActiveSchema,
   UpdateAppointmentSchema,
   UpdateResourceSchema,
 } from '../schemas/agendaSchema'
-import type { AppointmentView, ConflictView, Resource } from '../types/agenda'
+import type { AgendaDayHours, AppointmentView, ConflictView, ReminderItem, ReminderList, Resource } from '../types/agenda'
 import { checkStatusChange } from '../utils/appointmentStatus'
 import { rangeBoundsUtc } from '../utils/agendaRange'
 import { conflictingIds, findOverlaps, type Slot } from '../utils/overlaps'
+import { DEFAULT_REMINDER_TEMPLATE, formatReminderDate, NO_RESOURCE_TEXT, renderTemplate } from '../utils/reminderTemplate'
+import { reminderDates } from '../utils/reminderWindow'
+import { whatsappLink, whatsappNumber } from '../utils/whatsapp'
+import { fromStored, toStored } from '../utils/workingHours'
 import { localToUtc, utcToLocal } from '../utils/zonedTime'
-import { agendaRepository, type AppointmentRow, type IAgendaRepository } from './AgendaRepository'
+import { agendaRepository, type AppointmentRow, type IAgendaRepository, type ReminderRow } from './AgendaRepository'
 
 const NO_READ = 'No tienes permisos para ver la agenda'
 const NO_WRITE = 'No tienes permisos para modificar la agenda'
@@ -63,6 +70,7 @@ export class AgendaService {
       status: row.status,
       notes: row.notes ?? '',
       contactName: row.contactName ?? '',
+      contactPhone: row.contactPhone ?? '',
       customerId: row.customerId,
       customerName: row.customerName,
       resourceId: row.resourceId,
@@ -132,6 +140,7 @@ export class AgendaService {
         customerId: data.customerId,
         title: data.title,
         contactName: data.customerId ? null : data.contactName || null, // con cliente registrado, el nombre libre sobra
+        contactPhone: data.customerId ? null : data.contactPhone || null, // y su teléfono también: se lee de la ficha del cliente
         notes: data.notes || null,
         startsAt,
         endsAt,
@@ -173,6 +182,7 @@ export class AgendaService {
         customerId: data.customerId,
         title: data.title,
         contactName: data.customerId ? null : data.contactName || null,
+        contactPhone: data.customerId ? null : data.contactPhone || null,
         notes: data.notes || null,
         startsAt,
         endsAt,
@@ -268,6 +278,136 @@ export class AgendaService {
       console.error('[agenda] no se pudo cambiar el estado del profesional', error)
       return { error: SAVE_FAILED }
     }
+  }
+
+  // ---- Horario de atención ----
+
+  /** Los 7 días del horario, siempre completos: una empresa que nunca lo configuró recibe el horario por defecto. */
+  async getHours(userId: string, organizationId: string): Promise<{ hours: AgendaDayHours[] } | Failure> {
+    const ctx = await this.context(userId, organizationId, 'gestion.agenda.read')
+    if (!ctx) return { error: NO_READ }
+    return { hours: fromStored(await this.agenda.findHours(ctx.organizationId)) }
+  }
+
+  async saveHours(userId: string, input: unknown): Promise<{ hours: AgendaDayHours[] } | Failure> {
+    const parsed = SaveHoursSchema.safeParse(input)
+    if (!parsed.success) return { error: firstError(parsed.error) }
+    const ctx = await this.context(userId, parsed.data.organizationId, 'gestion.agenda.write')
+    if (!ctx) return { error: NO_WRITE }
+
+    const days = [...parsed.data.days].sort((a, b) => a.weekday - b.weekday)
+    try {
+      await this.agenda.replaceHours(ctx.organizationId, toStored(days))
+    } catch (error) {
+      console.error('[agenda] no se pudo guardar el horario', error)
+      return { error: SAVE_FAILED }
+    }
+    return { hours: fromStored(await this.agenda.findHours(ctx.organizationId)) }
+  }
+
+  // ---- Recordatorios (asistidos por WhatsApp) ----
+
+  private toReminder(row: ReminderRow, ctx: Context, template: string, company: string): ReminderItem {
+    const start = utcToLocal(row.startsAt, ctx.timezone)
+    const end = utcToLocal(row.endsAt, ctx.timezone)
+    const fromCustomer = row.customerId !== null
+    const rawPhone = fromCustomer ? row.customerPhone : row.contactPhone
+    const number = whatsappNumber(rawPhone)
+    const who = row.customerName ?? (row.contactName || null)
+    const message = renderTemplate(template, {
+      cliente: who ?? '',
+      fecha: formatReminderDate(start.date, ctx.locale),
+      hora: start.time,
+      profesional: row.resourceName ?? NO_RESOURCE_TEXT,
+      empresa: company,
+    })
+    // Solo vale el aviso hecho para la hora actual de la cita: si se reprogramó, hay que avisar de nuevo
+    const sentForThisTime = row.sentAt !== null && row.sentStartsAt !== null && row.sentStartsAt.getTime() === row.startsAt.getTime()
+    return {
+      appointmentId: row.id,
+      date: start.date,
+      startTime: start.time,
+      endTime: end.time,
+      title: row.title,
+      who,
+      resourceName: row.resourceName,
+      phoneStatus: number ? 'ok' : rawPhone?.trim() ? 'invalid' : 'missing',
+      phoneFrom: rawPhone?.trim() ? (fromCustomer ? 'cliente' : 'cita') : null,
+      message,
+      link: number ? whatsappLink(number, message) : null,
+      sentAt: sentForThisTime ? row.sentAt!.toISOString() : null,
+      sentByName: sentForThisTime ? row.sentByName : null,
+      rescheduled: row.sentAt !== null && !sentForThisTime,
+    }
+  }
+
+  /** Las citas pendientes de hoy (las que aún no empiezan) o de los próximos días, con su mensaje de WhatsApp ya armado. */
+  async listReminders(userId: string, input: unknown): Promise<{ reminders: ReminderList } | Failure> {
+    const parsed = ListRemindersSchema.safeParse(input)
+    if (!parsed.success) return { error: firstError(parsed.error) }
+    const ctx = await this.context(userId, parsed.data.organizationId, 'gestion.agenda.read')
+    if (!ctx) return { error: NO_READ }
+
+    const { from, to } = reminderDates(parsed.data.range, utcToLocal(this.now(), ctx.timezone).date)
+    const bounds = rangeBoundsUtc(from, to, ctx.timezone)
+    if (!bounds.ok) return { error: bounds.error }
+    // "Hoy" son las que faltan por llegar: avisar de una cita que ya empezó no sirve
+    const startsAt = parsed.data.range === 'hoy' ? this.now() : bounds.startsAt
+
+    const [rows, company, stored] = await Promise.all([
+      this.agenda.findReminderCandidates(ctx.organizationId, startsAt, bounds.endsAt),
+      this.agenda.findOrganizationName(ctx.organizationId),
+      this.agenda.findReminderTemplate(ctx.organizationId),
+    ])
+    const template = stored ?? DEFAULT_REMINDER_TEMPLATE
+    return { reminders: { range: parsed.data.range, from, to, items: rows.map((row) => this.toReminder(row, ctx, template, company)), template, usesDefaultTemplate: stored === null } }
+  }
+
+  /** Deja constancia de que se avisó la cita. Es la acción de quien envía el mensaje: pide permiso de modificar. */
+  async markReminderSent(userId: string, input: unknown): Promise<{ ok: true } | Failure> {
+    const parsed = AppointmentIdSchema.safeParse(input)
+    if (!parsed.success) return { error: firstError(parsed.error) }
+    const ctx = await this.context(userId, parsed.data.organizationId, 'gestion.agenda.write')
+    if (!ctx) return { error: NO_WRITE }
+    const result = await this.agenda.markReminderSent(ctx.organizationId, parsed.data.appointmentId, userId)
+    if (result === 'missing') return { error: MISSING }
+    if (result === 'not_scheduled') return { error: 'Solo se avisa una cita pendiente' }
+    return { ok: true }
+  }
+
+  /** Quita la marca de "avisada" (por si no se llegó a enviar el mensaje). */
+  async unmarkReminderSent(userId: string, input: unknown): Promise<{ ok: true } | Failure> {
+    const parsed = AppointmentIdSchema.safeParse(input)
+    if (!parsed.success) return { error: firstError(parsed.error) }
+    const ctx = await this.context(userId, parsed.data.organizationId, 'gestion.agenda.write')
+    if (!ctx) return { error: NO_WRITE }
+    if (!(await this.agenda.findById(ctx.organizationId, parsed.data.appointmentId))) return { error: MISSING }
+    await this.agenda.clearReminder(ctx.organizationId, parsed.data.appointmentId)
+    return { ok: true }
+  }
+
+  /** La plantilla del mensaje y si es la de fábrica. */
+  async getReminderTemplate(userId: string, organizationId: string): Promise<{ template: string; usesDefaultTemplate: boolean } | Failure> {
+    const ctx = await this.context(userId, organizationId, 'gestion.agenda.read')
+    if (!ctx) return { error: NO_READ }
+    const stored = await this.agenda.findReminderTemplate(ctx.organizationId)
+    return { template: stored ?? DEFAULT_REMINDER_TEMPLATE, usesDefaultTemplate: stored === null }
+  }
+
+  /** Guarda la plantilla (ya validada) o, con null, vuelve al texto por defecto. */
+  async saveReminderTemplate(userId: string, input: unknown): Promise<{ template: string; usesDefaultTemplate: boolean } | Failure> {
+    const parsed = SaveReminderTemplateSchema.safeParse(input)
+    if (!parsed.success) return { error: firstError(parsed.error) }
+    const ctx = await this.context(userId, parsed.data.organizationId, 'gestion.agenda.write')
+    if (!ctx) return { error: NO_WRITE }
+    const template = parsed.data.template === null ? null : parsed.data.template.trim()
+    try {
+      await this.agenda.saveReminderTemplate(ctx.organizationId, template)
+    } catch (error) {
+      console.error('[agenda] no se pudo guardar la plantilla del recordatorio', error)
+      return { error: SAVE_FAILED }
+    }
+    return { template: template ?? DEFAULT_REMINDER_TEMPLATE, usesDefaultTemplate: template === null }
   }
 
   // ---- Reglas compartidas ----

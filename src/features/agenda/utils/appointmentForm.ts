@@ -8,6 +8,7 @@ export type AppointmentFormValues = {
   durationMinutes: number
   customerId: string | null
   contactName: string
+  contactPhone: string
   resourceId: string | null
   notes: string
 }
@@ -40,6 +41,7 @@ export function newAppointmentValues(date: string, today: string, nowTime: strin
     durationMinutes: 30,
     customerId: null,
     contactName: '',
+    contactPhone: '',
     resourceId,
     notes: '',
   }
@@ -53,6 +55,7 @@ export function valuesFromAppointment(a: AppointmentView): AppointmentFormValues
     durationMinutes: a.durationMinutes,
     customerId: a.customerId,
     contactName: a.contactName,
+    contactPhone: a.contactPhone,
     resourceId: a.resourceId,
     notes: a.notes,
   }

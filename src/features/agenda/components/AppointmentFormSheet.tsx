@@ -76,6 +76,7 @@ function AppointmentForm({ onOpenChange, organizationId, appointment, initialVal
       durationMinutes: values.durationMinutes,
       customerId: customer?.id ?? null,
       contactName: customer ? '' : values.contactName,
+      contactPhone: customer ? '' : values.contactPhone,
       resourceId: values.resourceId,
       notes: values.notes,
       allowOverlap,
@@ -156,6 +157,14 @@ function AppointmentForm({ onOpenChange, organizationId, appointment, initialVal
           <div className="space-y-1.5">
             <Label htmlFor="appt-contact">{canPickCustomers ? 'O escribe el nombre' : 'Nombre de quien viene'}</Label>
             <Input id="appt-contact" value={values.contactName} maxLength={120} onChange={(e) => set('contactName', e.target.value)} />
+          </div>
+        )}
+
+        {!customer && (
+          <div className="space-y-1.5">
+            <Label htmlFor="appt-phone">Teléfono de contacto (opcional)</Label>
+            <Input id="appt-phone" type="tel" inputMode="tel" autoComplete="off" placeholder="+56 9 1234 5678" value={values.contactPhone} maxLength={30} onChange={(e) => set('contactPhone', e.target.value)} />
+            <p className="text-xs text-muted-foreground">Sirve para recordarle la cita por WhatsApp.</p>
           </div>
         )}
 

@@ -3,15 +3,17 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import toast from 'react-hot-toast'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { removeAppointmentAction, setAppointmentStatusAction } from '../action/agenda-action'
+import { listRemindersAction, removeAppointmentAction, setAppointmentStatusAction } from '../action/agenda-action'
 import { AgendaView } from './AgendaView'
 import { ana, appointment, archived, future, luis, NOW_ISO, ORG } from './fixtures.test-util'
+import { DEFAULT_HOURS } from '../utils/workingHours'
 
 const { push, refresh } = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, refresh, replace: vi.fn(), prefetch: vi.fn() }), usePathname: () => '/' }))
 vi.mock('../action/agenda-action', () => ({
   setAppointmentStatusAction: vi.fn(), removeAppointmentAction: vi.fn(),
-  createAppointmentAction: vi.fn(), updateAppointmentAction: vi.fn(), createResourceAction: vi.fn(), updateResourceAction: vi.fn(), setResourceActiveAction: vi.fn(),
+  createAppointmentAction: vi.fn(), updateAppointmentAction: vi.fn(), createResourceAction: vi.fn(), updateResourceAction: vi.fn(), setResourceActiveAction: vi.fn(), saveAgendaHoursAction: vi.fn(),
+  listRemindersAction: vi.fn(), markReminderSentAction: vi.fn(), unmarkReminderSentAction: vi.fn(), saveReminderTemplateAction: vi.fn(),
 }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/features/billing/components/CustomerPicker', () => ({ CustomerPicker: () => <div data-testid="customer-picker" /> }))
@@ -25,7 +27,7 @@ const setup = (props: Props = {}) =>
   render(
     <AgendaView
       organizationId={ORG} basePath={BASE} params={{ mode: 'dia', date: '2026-11-28', resource: undefined }} today="2026-11-28" nowTime="12:10" nowIso={NOW_ISO}
-      timezone="America/Santiago" locale="es-CL" appointments={[appointment({ id: '1', title: 'Control' })]} conflictIds={[]} resources={[ana, luis]} canEdit canPickCustomers {...props}
+      timezone="America/Santiago" locale="es-CL" appointments={[appointment({ id: '1', title: 'Control' })]} conflictIds={[]} resources={[ana, luis]} hours={DEFAULT_HOURS} canEdit canPickCustomers {...props}
     />,
   )
 const href = (name: string | RegExp) => screen.getByRole('link', { name }).getAttribute('href')
@@ -78,7 +80,7 @@ describe('AgendaView · encabezado y navegación', () => {
 
   it('en la semana, el encabezado de un día lleva a su vista del día', () => {
     setup({ params: { mode: 'semana', date: '2026-11-28', resource: undefined }, appointments: [] })
-    const day = within(screen.getByRole('region', { name: /martes/i })).getByRole('link')
+    const day = screen.getByRole('link', { name: /mar.*24/i })
     expect(day.getAttribute('href')).toBe(`${BASE}?fecha=2026-11-24`)
   })
 })
@@ -150,6 +152,8 @@ describe('AgendaView · solo lectura', () => {
     expect(screen.getByText('Control')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Nueva cita' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Profesionales' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Horario' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Recordatorios' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Acciones de la cita/ })).toBeNull()
   })
 })
@@ -205,6 +209,36 @@ describe('AgendaView · nueva y editar', () => {
     expect(await screen.findByRole('heading', { name: 'Profesionales' })).toBeTruthy()
   })
 
+  it('muestra la leyenda de colores con el texto de cada uno', () => {
+    setup()
+    const legend = screen.getByRole('list', { name: 'Significado de los colores' })
+    expect(within(legend).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['Hoy', 'Atendida', 'No asistió', 'Cancelada', 'Cruce de horario'])
+  })
+
+  it('si no se pudieron cargar las citas, no muestra la leyenda', () => {
+    setup({ loadError: 'No se pudo cargar la agenda' })
+    expect(screen.queryByRole('list', { name: 'Significado de los colores' })).toBeNull()
+  })
+
+  it('"Recordatorios" abre el diálogo y pide la lista de mañana de esa empresa', async () => {
+    const user = userEvent.setup()
+    vi.mocked(listRemindersAction).mockResolvedValue({ error: '', reminders: { range: 'manana', from: '2026-11-29', to: '2026-11-29', items: [], template: 'T {fecha} {hora}', usesDefaultTemplate: true } })
+    setup()
+    await user.click(screen.getByRole('button', { name: 'Recordatorios' }))
+    expect(await screen.findByRole('heading', { name: 'Recordatorios' })).toBeTruthy()
+    await waitFor(() => expect(listRemindersAction).toHaveBeenCalledWith({ organizationId: ORG, range: 'manana' }))
+    expect(await screen.findByText('No hay citas pendientes para recordar en estos días.')).toBeTruthy()
+  })
+
+  it('"Horario" abre el diálogo con los 7 días del horario recibido', async () => {
+    const user = userEvent.setup()
+    setup({ hours: DEFAULT_HOURS.map((d) => (d.weekday === 7 ? { ...d, closed: true } : d)) })
+    await user.click(screen.getByRole('button', { name: 'Horario' }))
+    expect(await screen.findByRole('heading', { name: 'Horario de atención' })).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: 'Horario por día' })).getAllByRole('listitem')).toHaveLength(7)
+    expect((screen.getByRole('switch', { name: 'Domingo abierto' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('false')
+  })
+
   it('el selector de clientes solo está si se puede ver Clientes', async () => {
     const user = userEvent.setup()
     setup({ canPickCustomers: false })
@@ -239,7 +273,8 @@ describe('AgendaView · estados y borrado', () => {
 
   it('una cita futura no ofrece "atendida" (la interfaz no propone lo que el servidor rechazaría)', async () => {
     const user = userEvent.setup()
-    setup({ appointments: [future({ title: 'Futura' })] })
+    // Hoy, más tarde que la hora actual (12:10)
+    setup({ appointments: [appointment({ id: 'a-f', title: 'Futura', startTime: '17:00', endTime: '17:45', startsAt: '2026-11-28T20:00:00.000Z', endsAt: '2026-11-28T20:45:00.000Z' })] })
     await openMenu(user, 'Futura')
     expect(screen.queryByRole('menuitem', { name: 'Marcar como atendida' })).toBeNull()
   })
@@ -277,5 +312,67 @@ describe('AgendaView · estados y borrado', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Eliminar' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('La cita no existe'))
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('AgendaView · vista del mes', () => {
+  const month = (over: Props = {}) => setup({ params: { mode: 'mes', date: '2026-11-28', resource: undefined }, ...over })
+
+  it('el encabezado dice el mes y el año', () => {
+    month()
+    expect(screen.getByText(/^noviembre de 2026$/i)).toBeTruthy()
+  })
+
+  it('la vista Mes está en el selector, queda activa y conserva la fecha y el profesional', () => {
+    month({ params: { mode: 'mes', date: '2026-12-01', resource: ana.id } })
+    expect(screen.getByRole('link', { name: 'Mes' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Día' }).getAttribute('aria-current')).toBeNull()
+    expect(href('Día')).toBe(`${BASE}?fecha=2026-12-01&profesional=${ana.id}`)
+    expect(href('Semana')).toBe(`${BASE}?vista=semana&fecha=2026-12-01&profesional=${ana.id}`)
+  })
+
+  it('desde otra vista, "Mes" lleva a la grilla de esa fecha', () => {
+    setup({ params: { mode: 'dia', date: '2026-12-15', resource: undefined } })
+    expect(href('Mes')).toBe(`${BASE}?vista=mes&fecha=2026-12-15`)
+  })
+
+  it('mes anterior y mes siguiente van al día 1 del mes vecino', () => {
+    month()
+    expect(href('Mes anterior')).toBe(`${BASE}?vista=mes&fecha=2026-10-01`)
+    expect(href('Mes siguiente')).toBe(`${BASE}?vista=mes&fecha=2026-12-01`)
+    expect(href('Hoy')).toBe(`${BASE}?vista=mes`)
+  })
+
+  it('muestra la grilla del mes en lugar de la lista del día o las secciones de la semana', () => {
+    month()
+    expect(screen.getByRole('list', { name: 'Calendario del mes' })).toBeTruthy()
+    expect(screen.queryAllByRole('region').length).toBe(1) // solo la lista del día seleccionado (móvil)
+  })
+
+  it('un día de la grilla lleva a su vista del día', () => {
+    month()
+    const link = within(screen.getByRole('list', { name: 'Calendario del mes' })).getByRole('link', { name: /martes.*24 de noviembre/i })
+    expect(link.getAttribute('href')).toBe(`${BASE}?fecha=2026-11-24`)
+  })
+
+  it('"Nueva cita" abre el formulario con la fecha del mes que se mira', async () => {
+    const user = userEvent.setup()
+    month({ params: { mode: 'mes', date: '2026-12-01', resource: undefined } })
+    await user.click(screen.getByRole('button', { name: /Nueva cita/ }))
+    expect((screen.getByLabelText('Fecha') as HTMLInputElement).value).toBe('2026-12-01')
+  })
+
+  it('en el móvil, agendar desde un día vacío usa ese día y no el de la URL', async () => {
+    const user = userEvent.setup()
+    month({ appointments: [] })
+    await user.click(within(screen.getByRole('list', { name: /elige un día/ })).getByRole('button', { name: /martes.*24 de noviembre/i }))
+    await user.click(screen.getByRole('button', { name: /Agendar una cita/ }))
+    expect((screen.getByLabelText('Fecha') as HTMLInputElement).value).toBe('2026-11-24')
+  })
+
+  it('si no se pudo cargar muestra el motivo y no la grilla', () => {
+    month({ loadError: 'No se pudo cargar la agenda' })
+    expect(screen.getByRole('alert').textContent).toContain('No se pudo cargar la agenda')
+    expect(screen.queryByRole('list', { name: 'Calendario del mes' })).toBeNull()
   })
 })

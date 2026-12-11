@@ -39,7 +39,7 @@ describe('durationOptions', () => {
 
 describe('newAppointmentValues', () => {
   it('hoy: propone la próxima media hora', () => {
-    expect(newAppointmentValues('2026-11-28', '2026-11-28', '10:07', null)).toMatchObject({ date: '2026-11-28', time: '10:30', durationMinutes: 30, title: '', customerId: null, contactName: '', notes: '' })
+    expect(newAppointmentValues('2026-11-28', '2026-11-28', '10:07', null)).toMatchObject({ date: '2026-11-28', time: '10:30', durationMinutes: 30, title: '', customerId: null, contactName: '', contactPhone: '', notes: '' })
   })
 
   it('otro día: propone las 09:00', () => {
@@ -53,14 +53,14 @@ describe('newAppointmentValues', () => {
 
 describe('valuesFromAppointment', () => {
   const appointment: AppointmentView = {
-    id: 'a', title: 'Control', status: 'scheduled', notes: 'Trae exámenes', contactName: 'Ana', customerId: null, customerName: null,
+    id: 'a', title: 'Control', status: 'scheduled', notes: 'Trae exámenes', contactName: 'Ana', contactPhone: '+56 9 1234 5678', customerId: null, customerName: null,
     resourceId: 'r', resourceName: 'Luis', resourceColor: 'blue', startsAt: '2026-11-28T13:00:00.000Z', endsAt: '2026-11-28T13:45:00.000Z',
     date: '2026-11-28', startTime: '10:00', endTime: '10:45', durationMinutes: 45,
   }
 
   it('carga los valores de la cita tal como se ven en la zona de la empresa', () => {
     expect(valuesFromAppointment(appointment)).toEqual({
-      title: 'Control', date: '2026-11-28', time: '10:00', durationMinutes: 45, customerId: null, contactName: 'Ana', resourceId: 'r', notes: 'Trae exámenes',
+      title: 'Control', date: '2026-11-28', time: '10:00', durationMinutes: 45, customerId: null, contactName: 'Ana', contactPhone: '+56 9 1234 5678', resourceId: 'r', notes: 'Trae exámenes',
     })
   })
 })

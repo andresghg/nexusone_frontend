@@ -5,6 +5,7 @@ import { getCurrentAccess, requirePermission } from '@/features/organization/uti
 import { AgendaView } from '@/features/agenda/components/AgendaView'
 import { agendaService } from '@/features/agenda/services/AgendaService'
 import { parseAgendaParams, rangeFor } from '@/features/agenda/utils/agendaParams'
+import { DEFAULT_HOURS } from '@/features/agenda/utils/workingHours'
 import { utcToLocal } from '@/features/agenda/utils/zonedTime'
 
 export default async function Page({
@@ -27,9 +28,10 @@ export default async function Page({
   const query = parseAgendaParams(raw, today)
   const range = rangeFor(query.mode, query.date)
 
-  const [list, resources] = await Promise.all([
+  const [list, resources, hours] = await Promise.all([
     agendaService.list(user.id, { organizationId: organization.id, from: range.from, to: range.to, resourceId: query.resource }),
     agendaService.listResources(user.id, organization.id, true),
+    agendaService.getHours(user.id, organization.id),
   ])
 
   return (
@@ -45,6 +47,7 @@ export default async function Page({
       appointments={'appointments' in list ? list.appointments : []}
       conflictIds={'appointments' in list ? list.conflictIds : []}
       resources={'resources' in resources ? resources.resources : []}
+      hours={'hours' in hours ? hours.hours : DEFAULT_HOURS}
       canEdit={permissions.includes('gestion.agenda.write')}
       canPickCustomers={permissions.includes('pos.clientes.read')}
       loadError={'error' in list ? list.error : undefined}

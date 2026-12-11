@@ -71,12 +71,13 @@ describe('AppointmentFormSheet · nueva cita', () => {
     fireEvent.change(screen.getByLabelText('Hora'), { target: { value: '15:30' } })
     await user.selectOptions(screen.getByLabelText('Duración'), '60')
     await user.type(screen.getByLabelText('Nombre de quien viene'), 'Ana')
+    await user.type(screen.getByLabelText('Teléfono de contacto (opcional)'), '+56 9 1234 5678')
     await user.type(screen.getByLabelText('Notas'), 'Trae exámenes')
     await submit(user)
 
     expect(create).toHaveBeenCalledWith({
       organizationId: ORG, title: 'Control anual', date: '2026-12-01', time: '15:30', durationMinutes: 60,
-      customerId: null, contactName: 'Ana', resourceId: null, notes: 'Trae exámenes', allowOverlap: false,
+      customerId: null, contactName: 'Ana', contactPhone: '+56 9 1234 5678', resourceId: null, notes: 'Trae exámenes', allowOverlap: false,
     })
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(toast.success).toHaveBeenCalledWith('Cita agendada')
@@ -292,12 +293,14 @@ describe('AppointmentFormSheet · profesional y cliente', () => {
     const user = userEvent.setup()
     setup({ canPickCustomers: true })
     await user.type(screen.getByLabelText('O escribe el nombre'), 'Un nombre escrito')
+    await user.type(screen.getByLabelText('Teléfono de contacto (opcional)'), '+56 9 1234 5678')
     await user.click(screen.getByRole('button', { name: 'Elegir cliente' }))
     expect(screen.getByTestId('picked').textContent).toBe('María Pérez')
     expect(screen.queryByLabelText('O escribe el nombre')).toBeNull() // con cliente registrado el nombre libre sobra
+    expect(screen.queryByLabelText('Teléfono de contacto (opcional)')).toBeNull() // y su teléfono también: se lee de la ficha del cliente
     await user.type(title(), 'Control')
     await submit(user)
-    expect(create.mock.calls[0][0]).toMatchObject({ customerId: CUSTOMER, contactName: '' })
+    expect(create.mock.calls[0][0]).toMatchObject({ customerId: CUSTOMER, contactName: '', contactPhone: '' })
   })
 
   it('quitar el cliente devuelve el campo de nombre', async () => {

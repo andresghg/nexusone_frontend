@@ -137,3 +137,29 @@ describe('AppointmentCard · acciones', () => {
     expect(within(screen.getByRole('article')).getByRole('button', { name: 'Acciones de la cita Corte' })).toBeTruthy()
   })
 })
+
+describe('AppointmentCard · colores con significado', () => {
+  const frame = () => screen.getByRole('article')
+
+  it.each([
+    ['completed', 'Atendida', 'green'],
+    ['no_show', 'No asistió', 'orange'],
+    ['canceled', 'Cancelada', 'red'],
+  ] as const)('"%s" lleva su etiqueta y su tarjeta en %s, con el estado dicho en texto', (status, label, color) => {
+    setup({ appointment: appointment({ status }) })
+    expect(screen.getByText(label).className).toContain(`bg-${color}-100`)
+    expect(frame().className).toContain(`bg-${color}-50`)
+  })
+
+  it('una cita pendiente no tiene color de estado ni etiqueta', () => {
+    setup()
+    expect(screen.queryByText('Pendiente')).toBeNull()
+    expect(frame().className).not.toMatch(/(green|red|orange)-/)
+  })
+
+  it('el cruce de horario va en ámbar', () => {
+    setup({ conflict: true })
+    expect(frame().className).toContain('border-amber-500')
+    expect(screen.getByText('Se cruza con otra cita').className).toContain('text-amber-700')
+  })
+})

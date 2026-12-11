@@ -1,20 +1,15 @@
 'use client'
 
-import { AlertTriangle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { AlertTriangle, MoreHorizontal } from 'lucide-react'
 import { Badge } from '@/shared/components/ui/badge'
 import { Button } from '@/shared/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/shared/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger } from '@/shared/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { STATUS_LABELS, type AppointmentStatus, type AppointmentView } from '../types/agenda'
-import { availableStatusActions, canEditAppointment } from '../utils/appointmentActions'
+import { ATTENTION, statusLook } from '../utils/agendaColors'
 import { formatDuration } from '../utils/agendaFormat'
 import { RESOURCE_DOT } from '../utils/resourceColors'
+import { AppointmentMenuContent } from './AppointmentMenuContent'
 
 type Props = {
   appointment: AppointmentView
@@ -28,18 +23,11 @@ type Props = {
   onDelete: (appointment: AppointmentView) => void
 }
 
-const STATUS_BADGE: Record<AppointmentStatus, 'default' | 'secondary' | 'destructive' | 'outline'> = {
-  scheduled: 'outline',
-  completed: 'secondary',
-  canceled: 'destructive',
-  no_show: 'destructive',
-}
 
 export function AppointmentCard({ appointment, conflict, canEdit, now, compact = false, onEdit, onStatus, onDelete }: Props) {
   const who = appointment.customerName ?? (appointment.contactName || null)
   const closed = appointment.status !== 'scheduled'
-  const statusActions = canEdit ? availableStatusActions(appointment, now) : []
-  const editable = canEdit && canEditAppointment(appointment)
+  const look = statusLook(appointment.status)
   const hasMenu = canEdit
 
   const menu = hasMenu && (
@@ -49,22 +37,7 @@ export function AppointmentCard({ appointment, conflict, canEdit, now, compact =
           <MoreHorizontal aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {editable && (
-          <DropdownMenuItem onSelect={() => onEdit(appointment)}>
-            <Pencil aria-hidden /> Editar
-          </DropdownMenuItem>
-        )}
-        {statusActions.map((action) => (
-          <DropdownMenuItem key={action.status} variant={action.destructive ? 'destructive' : 'default'} onSelect={() => onStatus(appointment, action.status)}>
-            {action.label}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => onDelete(appointment)}>
-          <Trash2 aria-hidden /> Eliminar
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      <AppointmentMenuContent appointment={appointment} canEdit={canEdit} now={now} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
     </DropdownMenu>
   )
 
@@ -81,9 +54,13 @@ export function AppointmentCard({ appointment, conflict, canEdit, now, compact =
           </span>
         )}
         {!compact && <span>{formatDuration(appointment.durationMinutes)}</span>}
-        {closed && <Badge variant={STATUS_BADGE[appointment.status]}>{STATUS_LABELS[appointment.status]}</Badge>}
+        {closed && (
+          <Badge variant="outline" className={look?.badge}>
+            {STATUS_LABELS[appointment.status]}
+          </Badge>
+        )}
         {conflict && (
-          <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400">
+          <span className={cn('inline-flex items-center gap-1 font-medium', ATTENTION.text)}>
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
             Se cruza con otra cita
           </span>
@@ -93,7 +70,7 @@ export function AppointmentCard({ appointment, conflict, canEdit, now, compact =
     </div>
   )
 
-  const frame = cn('rounded-lg border bg-card p-3', conflict && 'border-amber-500/60', closed && 'bg-muted/40')
+  const frame = cn('rounded-lg border bg-card p-3', conflict && 'border-amber-500/60', look?.card)
 
   // Tarjeta compacta (semana): la hora arriba y el título con todo el ancho
   if (compact) {

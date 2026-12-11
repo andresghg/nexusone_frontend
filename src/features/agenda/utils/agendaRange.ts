@@ -32,3 +32,24 @@ export function rangeBoundsUtc(from: string, to: string, timeZone: string): Rang
   if (daysBetween(from, to) + 1 > MAX_RANGE_DAYS) return { ok: false, error: `El rango no puede pasar de ${MAX_RANGE_DAYS} días` }
   return { ok: true, startsAt: dayBoundsUtc(from, timeZone).start, endsAt: dayBoundsUtc(to, timeZone).end }
 }
+
+/** Primer día (YYYY-MM-01) del mes de una fecha. */
+export const firstOfMonth = (date: string) => `${date.slice(0, 8)}01`
+
+/** Primer día del mes que está `months` meses antes (−) o después (+) del mes de `date`. */
+export function addMonths(date: string, months: number): string {
+  const [year, month] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 10)
+}
+
+/**
+ * Las fechas de la grilla de un mes: desde el lunes de la semana que contiene el día 1 hasta el domingo de la que
+ * contiene el último día. Son 28, 35 o 42 fechas (nunca más de MAX_RANGE_DAYS) e incluyen días de los meses vecinos.
+ */
+export function monthGridDates(date: string): string[] {
+  const first = firstOfMonth(date)
+  const last = addDays(addMonths(first, 1), -1)
+  const start = weekDates(first)[0]
+  const end = weekDates(last)[6]
+  return Array.from({ length: daysBetween(start, end) + 1 }, (_, i) => addDays(start, i))
+}

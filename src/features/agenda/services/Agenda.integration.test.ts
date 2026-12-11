@@ -44,7 +44,7 @@ const agenda = serviceFor()
 const newOrg = async () => (await q<{ id: string }>(`insert into organizations(name, slug) values ('Org', $1) returning id`, [`s-${Math.random().toString(36).slice(2)}`]))[0].id
 const newCustomer = async (org: string, name = 'María Pérez') => (await q<{ id: string }>(`insert into customers(organization_id, name) values ($1,$2) returning id`, [org, name]))[0].id
 
-type Over = Partial<{ title: string; date: string; time: string; durationMinutes: number; customerId: string | null; contactName: string; resourceId: string | null; notes: string; allowOverlap: boolean }>
+type Over = Partial<{ title: string; date: string; time: string; durationMinutes: number; customerId: string | null; contactName: string; contactPhone: string; resourceId: string | null; notes: string; allowOverlap: boolean }>
 const input = (org: string, over: Over = {}) => ({ organizationId: org, title: 'Control', date: '2026-11-28', time: '10:00', durationMinutes: 30, ...over })
 const create = async (org: string, over: Over = {}) => {
   const result = await agenda.create(userId, input(org, over))
@@ -73,6 +73,7 @@ describe.skipIf(!hasPglite)('Agenda contra Postgres real', () => {
     client = new PGlite()
     await client.exec(`
       create schema auth; create table auth.users (id uuid primary key default gen_random_uuid());
+      create table public.profiles (id uuid primary key references auth.users(id) on delete cascade, full_name text);
       create table public.organizations (id uuid primary key default gen_random_uuid(), name text not null, slug text not null unique, owner_user_id uuid,
         legal_name text, tax_id text, business_activity text, address text, commune text, region text, phone text, contact_email text,
         created_at timestamptz not null default now(), updated_at timestamptz not null default now());
@@ -92,6 +93,7 @@ describe.skipIf(!hasPglite)('Agenda contra Postgres real', () => {
         check (((type = 'in' and delta > 0) or (type = 'out' and delta < 0) or (type = 'adjustment' and delta <> 0))));`)
     await client.exec(sqlFile)
     userId = (await q<{ id: string }>(`insert into auth.users default values returning id`))[0].id
+    await q(`insert into public.profiles(id, full_name) values ($1, 'Dra. Paz')`, [userId])
     holder.db = drizzle({ client: client as never })
   })
 
@@ -454,6 +456,499 @@ describe.skipIf(!hasPglite)('Agenda contra Postgres real', () => {
     })
   })
 
+  describe('horario de atención', () => {
+    const week = (over: Record<number, Partial<{ closed: boolean; open: string; close: string }>> = {}) =>
+      [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, closed: false, open: '09:00', close: '18:00', ...over[weekday] }))
+    const getHours = async (org: string, svc = agenda) => {
+      const result = await svc.getHours(userId, org)
+      if (!('hours' in result)) throw new Error(result.error)
+      return result.hours
+    }
+
+    it('una empresa que nunca lo configuró recibe los 7 días de 08:00 a 20:00', async () => {
+      const hours = await getHours(await newOrg())
+      expect(hours).toHaveLength(7)
+      expect(hours.every((d) => !d.closed && d.open === '08:00' && d.close === '20:00')).toBe(true)
+    })
+
+    it('se guarda por día, con días cerrados, y se lee igual', async () => {
+      const org = await newOrg()
+      const saved = await agenda.saveHours(userId, { organizationId: org, days: week({ 6: { open: '10:00', close: '14:00' }, 7: { closed: true } }) })
+      expect(saved).toMatchObject({ hours: expect.any(Array) })
+      const hours = await getHours(org)
+      expect(hours[0]).toEqual({ weekday: 1, closed: false, open: '09:00', close: '18:00' })
+      expect(hours[5]).toEqual({ weekday: 6, closed: false, open: '10:00', close: '14:00' })
+      expect(hours[6]).toMatchObject({ weekday: 7, closed: true })
+      expect(await q(`select 1 from agenda_hours where organization_id=$1 and open_minute is null and close_minute is null`, [org])).toHaveLength(1)
+    })
+
+    it('guardar de nuevo reemplaza: siempre quedan exactamente 7 filas', async () => {
+      const org = await newOrg()
+      await agenda.saveHours(userId, { organizationId: org, days: week() })
+      await agenda.saveHours(userId, { organizationId: org, days: week({ 1: { open: '08:30', close: '12:00' } }) })
+      expect(await q(`select 1 from agenda_hours where organization_id=$1`, [org])).toHaveLength(7)
+      expect((await getHours(org))[0]).toMatchObject({ open: '08:30', close: '12:00' })
+    })
+
+    it('un horario inválido no se guarda y conserva el anterior', async () => {
+      const org = await newOrg()
+      await agenda.saveHours(userId, { organizationId: org, days: week({ 3: { open: '07:00', close: '15:00' } }) })
+      expect(await agenda.saveHours(userId, { organizationId: org, days: week({ 3: { open: '18:00', close: '09:00' } }) })).toEqual({ error: 'La hora de cierre debe ser posterior a la de apertura' })
+      expect((await getHours(org))[2]).toMatchObject({ open: '07:00', close: '15:00' })
+    })
+
+    it('si la base falla a mitad de guardar, no se pierde el horario anterior (todo o nada)', async () => {
+      const org = await newOrg()
+      await agenda.saveHours(userId, { organizationId: org, days: week({ 2: { open: '07:00', close: '15:00' } }) })
+      await expect(agendaRepository.replaceHours(org, [{ weekday: 1, openMinute: 540, closeMinute: 1080 }, { weekday: 2, openMinute: 600, closeMinute: 600 }])).rejects.toThrow()
+      expect((await getHours(org))[1]).toMatchObject({ open: '07:00', close: '15:00' })
+      expect(await q(`select 1 from agenda_hours where organization_id=$1`, [org])).toHaveLength(7)
+    })
+
+    it('cada empresa tiene el suyo', async () => {
+      const [a, b] = [await newOrg(), await newOrg()]
+      await agenda.saveHours(userId, { organizationId: a, days: week({ 1: { closed: true } }) })
+      expect((await getHours(a))[0].closed).toBe(true)
+      expect((await getHours(b))[0]).toMatchObject({ closed: false, open: '08:00' })
+    })
+
+    it('guardar un horario no toca las citas, ni impide agendar fuera de él', async () => {
+      const org = await newOrg()
+      await agenda.saveHours(userId, { organizationId: org, days: week({ 6: { closed: true } }) })
+      const sabado = await create(org, { date: '2026-11-28', time: '07:00' }) // sábado, cerrado
+      expect((await list(org, '2026-11-28')).appointments.map((a) => a.id)).toEqual([sabado.id])
+    })
+
+    it('leer exige permiso de lectura y guardar el de escritura', async () => {
+      const org = await newOrg()
+      const reader = serviceFor(['gestion.agenda.read'])
+      expect(await getHours(org, reader)).toHaveLength(7)
+      expect(await reader.saveHours(userId, { organizationId: org, days: week() })).toEqual({ error: 'No tienes permisos para modificar la agenda' })
+      expect(await serviceFor([]).getHours(userId, org)).toEqual({ error: 'No tienes permisos para ver la agenda' })
+      expect(await q(`select 1 from agenda_hours where organization_id=$1`, [org])).toEqual([])
+    })
+
+    it('la base rechaza horarios incoherentes aunque la aplicación falle', async () => {
+      const org = await newOrg()
+      const insert = (weekday: number, open: number | null, close: number | null) => q(`insert into agenda_hours(organization_id, weekday, open_minute, close_minute) values ($1,$2,$3,$4)`, [org, weekday, open, close])
+      await expect(insert(1, 600, 600)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_range_check/) })
+      await expect(insert(1, 600, 540)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_range_check/) })
+      await expect(insert(1, 545, 600)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_range_check/) })
+      await expect(insert(1, 540, 1500)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_range_check/) })
+      await expect(insert(1, 540, null)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_range_check/) })
+      await expect(insert(8, 540, 600)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_weekday_check/) })
+      await expect(insert(1, null, null)).resolves.toBeDefined()
+      await expect(insert(2, 0, 1440)).resolves.toBeDefined()
+      await expect(insert(2, 540, 600)).rejects.toMatchObject({ message: expect.stringMatching(/agenda_hours_pkey|duplicate|unique/) })
+    })
+
+    it('al borrar la empresa se borra su horario, tiene RLS sin políticas y el SQL 007 se puede aplicar dos veces', async () => {
+      const org = await newOrg()
+      await agenda.saveHours(userId, { organizationId: org, days: week() })
+      await q(`delete from organizations where id=$1`, [org])
+      expect(await q(`select 1 from agenda_hours where organization_id=$1`, [org])).toEqual([])
+      const [table] = await q<{ relrowsecurity: boolean }>(`select relrowsecurity from pg_class where relname='agenda_hours'`)
+      expect(table.relrowsecurity).toBe(true)
+      expect(await q(`select 1 from pg_policies where tablename='agenda_hours'`)).toEqual([])
+      await expect(client.exec(readFileSync(resolve(process.cwd(), 'db/sql/007_agenda_hours.sql'), 'utf8'))).resolves.not.toThrow()
+    })
+  })
+
+  describe('teléfono de contacto de la cita', () => {
+    const phoneOf = async (id: string) => (await q<{ contact_phone: string | null }>(`select contact_phone from appointments where id=$1`, [id]))[0].contact_phone
+
+    it('se guarda con el nombre de contacto y se ve en la cita', async () => {
+      const org = await newOrg()
+      const a = await create(org, { contactName: 'Ana', contactPhone: '+56 9 1234 5678' })
+      expect(a.contactPhone).toBe('+56 9 1234 5678')
+      expect(await phoneOf(a.id)).toBe('+56 9 1234 5678')
+    })
+
+    it('con un cliente registrado no se guarda: su teléfono se lee de la ficha', async () => {
+      const org = await newOrg()
+      const a = await create(org, { customerId: await newCustomer(org), contactPhone: '+56 9 1234 5678' })
+      expect(await phoneOf(a.id)).toBeNull()
+      expect(a.contactPhone).toBe('')
+    })
+
+    it('al editar se puede cambiar, quitar, o dejarlo sin teléfono', async () => {
+      const org = await newOrg()
+      const a = await create(org, { contactName: 'Ana', contactPhone: '911112222' })
+      const edit = (over: Over) => agenda.update(userId, { ...input(org, { contactName: 'Ana', ...over }), appointmentId: a.id })
+      await edit({ contactPhone: '933334444' })
+      expect(await phoneOf(a.id)).toBe('933334444')
+      await edit({ contactPhone: '   ' })
+      expect(await phoneOf(a.id)).toBeNull()
+    })
+
+    it('un teléfono de más de 30 caracteres se rechaza, en la aplicación y en la base', async () => {
+      const org = await newOrg()
+      expect(await agenda.create(userId, input(org, { contactPhone: '9'.repeat(31) }))).toEqual({ error: 'El teléfono admite hasta 30 caracteres' })
+      const a = await create(org)
+      await expect(q(`update appointments set contact_phone=$2 where id=$1`, [a.id, '9'.repeat(31)])).rejects.toMatchObject({ message: expect.stringMatching(/appointments_contact_phone_check/) })
+    })
+
+    it('mover una cita (que reenvía todos sus datos) no le borra el teléfono', async () => {
+      const org = await newOrg()
+      const a = await create(org, { contactName: 'Ana', contactPhone: '+56 9 1234 5678' })
+      await agenda.update(userId, { ...input(org, { contactName: a.contactName, contactPhone: a.contactPhone, time: '15:00' }), appointmentId: a.id })
+      expect(await phoneOf(a.id)).toBe('+56 9 1234 5678')
+    })
+  })
+
+  describe('recordatorios', () => {
+    const reminders = async (org: string, range = 'manana', svc = agenda) => {
+      const result = await svc.listReminders(userId, { organizationId: org, range })
+      if (!('reminders' in result)) throw new Error(result.error)
+      return result.reminders
+    }
+    const customerWith = async (org: string, name: string, phone: string | null) => (await q<{ id: string }>(`insert into customers(organization_id, name, phone) values ($1,$2,$3) returning id`, [org, name, phone]))[0].id
+    const SUNDAY = '2026-11-29' // "mañana" respecto del reloj de las pruebas (sábado 28, 12:00)
+    const MESSAGE = (who: string, who2 = 'nuestro equipo') => `Hola ${who}, te recordamos tu cita el domingo 29 de noviembre a las 10:00 con ${who2} en Org. Si no puedes asistir, avísanos con anticipación.`
+
+    describe('qué citas aparecen', () => {
+      it('"Mañana" trae las del día siguiente, no las de hoy ni las de pasado mañana, y en orden de hora', async () => {
+        const org = await newOrg()
+        await create(org, { title: 'Hoy', date: '2026-11-28', time: '17:00' })
+        await create(org, { title: 'Tarde', date: SUNDAY, time: '16:00' })
+        await create(org, { title: 'Temprano', date: SUNDAY, time: '08:30' })
+        await create(org, { title: 'Pasado', date: '2026-11-30', time: '10:00' })
+        const list = await reminders(org)
+        expect(list.items.map((i) => i.title)).toEqual(['Temprano', 'Tarde'])
+        expect([list.from, list.to]).toEqual([SUNDAY, SUNDAY])
+      })
+
+      it('"Próximos 2 días" suma el pasado mañana y "Próximos 7 días" llega a la semana', async () => {
+        const org = await newOrg()
+        for (const [title, date] of [['d29', '2026-11-29'], ['d30', '2026-11-30'], ['d05', '2026-12-05'], ['d06', '2026-12-06']]) await create(org, { title, date })
+        expect((await reminders(org, '2dias')).items.map((i) => i.title)).toEqual(['d29', 'd30'])
+        const week = await reminders(org, '7dias')
+        expect(week.items.map((i) => i.title)).toEqual(['d29', 'd30', 'd05']) // el 6 ya queda fuera
+        expect([week.from, week.to]).toEqual(['2026-11-29', '2026-12-05'])
+      })
+
+      it('solo las pendientes: una cancelada, atendida o ausente no se recuerda', async () => {
+        const org = await newOrg()
+        // Se fija el estado directo en la base: el servicio no deja marcar "atendida" o "ausente" una cita que aún no llega
+        const status = async (title: string, next: 'canceled' | 'completed' | 'no_show') => q(`update appointments set status=$2 where id=$1`, [(await create(org, { title, date: SUNDAY })).id, next])
+        await create(org, { title: 'Pendiente', date: SUNDAY, time: '12:00' })
+        await status('Cancelada', 'canceled')
+        await status('Atendida', 'completed')
+        await status('Ausente', 'no_show')
+        expect((await reminders(org)).items.map((i) => i.title)).toEqual(['Pendiente'])
+      })
+
+      it('"Hoy" trae solo las citas de hoy que aún no empiezan: ni las que ya pasaron ni las de mañana', async () => {
+        const org = await newOrg()
+        await create(org, { title: 'Ya pasó', date: '2026-11-28', time: '10:00' }) // son las 12:00 de allá
+        await create(org, { title: 'Más tarde', date: '2026-11-28', time: '14:30' })
+        await create(org, { title: 'Noche', date: '2026-11-28', time: '23:30' })
+        await create(org, { title: 'Mañana', date: SUNDAY, time: '09:00' })
+        const list = await reminders(org, 'hoy')
+        expect(list.items.map((i) => i.title)).toEqual(['Más tarde', 'Noche'])
+        expect([list.from, list.to]).toEqual(['2026-11-28', '2026-11-28'])
+      })
+
+      it('"Hoy" deja fuera una cita que empezó hace un minuto, pero incluye la que empieza en este mismo instante', async () => {
+        const [late, exact] = [await newOrg(), await newOrg()] // dos empresas: dos citas tan juntas se cruzarían
+        await create(late, { title: 'Hace un minuto', date: '2026-11-28', time: '11:59' })
+        await create(exact, { title: 'Ahora', date: '2026-11-28', time: '12:00' })
+        expect((await reminders(late, 'hoy')).items).toEqual([])
+        expect((await reminders(exact, 'hoy')).items.map((i) => i.title)).toEqual(['Ahora'])
+      })
+
+      it('"Hoy" sin citas por llegar queda vacío', async () => {
+        const org = await newOrg()
+        await create(org, { title: 'Ya pasó', date: '2026-11-28', time: '09:00' })
+        expect((await reminders(org, 'hoy')).items).toEqual([])
+      })
+
+      it('el día se cuenta en la zona de la empresa: de 00:00 a 23:59 de allá es mañana, y a las 00:00 siguientes ya es pasado mañana', async () => {
+        const org = await newOrg()
+        await create(org, { title: 'Hoy tarde', date: '2026-11-28', time: '23:30' }) // 02:30 UTC del 29: ya es "mañana" en UTC pero no allá
+        await create(org, { title: 'Inicio del día', date: SUNDAY, time: '00:00' }) // justo en el borde de entrada
+        await create(org, { title: 'Casi medianoche', date: SUNDAY, time: '23:30' }) // 02:30 UTC del 30
+        await create(org, { title: 'Medianoche', date: '2026-11-30', time: '00:00' }) // justo en el borde de salida
+        expect((await reminders(org)).items.map((i) => `${i.date} ${i.startTime} ${i.title}`)).toEqual([`${SUNDAY} 00:00 Inicio del día`, `${SUNDAY} 23:30 Casi medianoche`])
+      })
+
+      it('las citas de otra empresa nunca aparecen', async () => {
+        const [mine, theirs] = [await newOrg(), await newOrg()]
+        await create(theirs, { title: 'Ajena', date: SUNDAY })
+        expect((await reminders(mine)).items).toEqual([])
+      })
+
+      it('un rango inválido se rechaza', async () => {
+        expect(await agenda.listReminders(userId, { organizationId: await newOrg(), range: 'mes' })).toEqual({ error: 'Rango inválido' })
+      })
+    })
+
+    describe('el mensaje y el teléfono', () => {
+      it('con el texto por defecto: cliente, día, hora, profesional y nombre de la empresa', async () => {
+        const org = await newOrg()
+        const ana = await newResource(org, 'Ana')
+        await create(org, { date: SUNDAY, contactName: 'Lucía', resourceId: ana.id })
+        const [item] = (await reminders(org)).items
+        expect(item.message).toBe(MESSAGE('Lucía', 'Ana'))
+        expect(item).toMatchObject({ who: 'Lucía', resourceName: 'Ana', startTime: '10:00', endTime: '10:30' })
+      })
+
+      it('sin profesional dice "nuestro equipo", y sin nombre no deja "Hola ,"', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY })
+        const [item] = (await reminders(org)).items
+        expect(item.message).toBe(MESSAGE('').replace('Hola ,', 'Hola,'))
+        expect(item.who).toBeNull()
+      })
+
+      it('con cliente registrado: su nombre y su teléfono', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY, customerId: await customerWith(org, 'María Pérez', '+56 9 1111 2222') })
+        const [item] = (await reminders(org)).items
+        expect(item).toMatchObject({ who: 'María Pérez', phoneStatus: 'ok', phoneFrom: 'cliente' })
+        expect(item.message).toBe(MESSAGE('María Pérez'))
+        expect(item.link).toBe(`https://wa.me/56911112222?text=${encodeURIComponent(item.message)}`)
+      })
+
+      it('sin cliente: el teléfono de contacto de la cita', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY, contactName: 'Lucía', contactPhone: '9 8888 7777' })
+        const [item] = (await reminders(org)).items
+        expect(item).toMatchObject({ phoneStatus: 'ok', phoneFrom: 'cita' })
+        expect(item.link).toMatch(/^https:\/\/wa\.me\/56988887777\?text=/)
+      })
+
+      it('un cliente sin teléfono NO usa el de la cita: son datos de personas distintas', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY, customerId: await customerWith(org, 'Sin fono', null) })
+        await q(`update appointments set contact_phone='912345678' where id=$1`, [a.id]) // un resto de antes de elegir al cliente
+        const [item] = (await reminders(org)).items
+        expect(item).toMatchObject({ phoneStatus: 'missing', phoneFrom: null, link: null })
+      })
+
+      it('un teléfono que WhatsApp no puede usar se marca como inválido, y sin teléfono como faltante', async () => {
+        const org = await newOrg()
+        await create(org, { title: 'Fijo', date: SUNDAY, time: '09:00', contactPhone: '+56 2 2345 6789' })
+        await create(org, { title: 'Basura', date: SUNDAY, time: '10:00', contactPhone: 'llamar luego' })
+        await create(org, { title: 'Nada', date: SUNDAY, time: '11:00' })
+        const byTitle = Object.fromEntries((await reminders(org)).items.map((i) => [i.title, i]))
+        expect(byTitle.Fijo).toMatchObject({ phoneStatus: 'invalid', phoneFrom: 'cita', link: null })
+        expect(byTitle.Basura).toMatchObject({ phoneStatus: 'invalid', link: null })
+        expect(byTitle.Nada).toMatchObject({ phoneStatus: 'missing', phoneFrom: null, link: null })
+        expect(byTitle.Nada.message).toContain('domingo 29 de noviembre') // aun sin teléfono, el mensaje se puede copiar
+      })
+
+      it('la hora y el día del mensaje son los de la zona de la empresa', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY, time: '22:30' }) // 01:30 UTC del lunes
+        const [item] = (await reminders(org)).items
+        expect(item.message).toContain('domingo 29 de noviembre a las 22:30')
+      })
+    })
+
+    describe('avisar y desavisar', () => {
+      const mark = (org: string, appointmentId: string, svc = agenda) => svc.markReminderSent(userId, { organizationId: org, appointmentId })
+      const unmark = (org: string, appointmentId: string, svc = agenda) => svc.unmarkReminderSent(userId, { organizationId: org, appointmentId })
+      const only = async (org: string) => (await reminders(org)).items[0]
+      const rows = async (id: string) => q<{ sent_by: string; starts_at: Date }>(`select sent_by, starts_at from appointment_reminders where appointment_id=$1`, [id])
+
+      it('una cita nueva está sin avisar', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY })
+        expect(await only(org)).toMatchObject({ sentAt: null, sentByName: null, rescheduled: false })
+      })
+
+      it('al avisarla queda constancia de cuándo y quién', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        expect(await mark(org, a.id)).toEqual({ ok: true })
+        const item = await only(org)
+        expect(item.sentAt).toBeTruthy()
+        expect(item).toMatchObject({ sentByName: 'Dra. Paz', rescheduled: false })
+        expect((await rows(a.id))[0].sent_by).toBe(userId)
+      })
+
+      it('avisar dos veces no duplica el registro', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        await mark(org, a.id)
+        await mark(org, a.id)
+        expect(await rows(a.id)).toHaveLength(1)
+      })
+
+      it('si la cita cambia de hora, el aviso deja de valer y se vuelve a pedir; al avisar de nuevo vale otra vez', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY, time: '10:00' })
+        await mark(org, a.id)
+        await agenda.update(userId, { ...input(org, { date: SUNDAY, time: '15:00' }), appointmentId: a.id })
+        expect(await only(org)).toMatchObject({ sentAt: null, sentByName: null, rescheduled: true, startTime: '15:00' })
+        await mark(org, a.id)
+        expect(await only(org)).toMatchObject({ rescheduled: false, sentByName: 'Dra. Paz' })
+        expect(await only(org)).toMatchObject({ sentAt: expect.any(String) })
+      })
+
+      it('cambiar solo el título o las notas NO anula el aviso (la hora no cambió)', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY, time: '10:00' })
+        await mark(org, a.id)
+        await agenda.update(userId, { ...input(org, { date: SUNDAY, time: '10:00', title: 'Otro título', notes: 'Nota' }), appointmentId: a.id })
+        expect(await only(org)).toMatchObject({ rescheduled: false, sentAt: expect.any(String) })
+      })
+
+      it('quitar la marca la deja sin avisar, y hacerlo dos veces no falla', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        await mark(org, a.id)
+        expect(await unmark(org, a.id)).toEqual({ ok: true })
+        expect(await unmark(org, a.id)).toEqual({ ok: true })
+        expect(await only(org)).toMatchObject({ sentAt: null, rescheduled: false })
+        expect(await rows(a.id)).toEqual([])
+      })
+
+      it('no se avisa una cita cancelada, ni una que no existe, ni la de otra empresa', async () => {
+        const [mine, theirs] = [await newOrg(), await newOrg()]
+        const canceled = await create(mine, { date: SUNDAY })
+        await agenda.setStatus(userId, { organizationId: mine, appointmentId: canceled.id, status: 'canceled' })
+        expect(await mark(mine, canceled.id)).toEqual({ error: 'Solo se avisa una cita pendiente' })
+        expect(await mark(mine, '99999999-9999-4999-8999-999999999999')).toEqual({ error: 'La cita no existe' })
+        const foreign = await create(theirs, { date: SUNDAY })
+        expect(await mark(mine, foreign.id)).toEqual({ error: 'La cita no existe' })
+        expect(await unmark(mine, foreign.id)).toEqual({ error: 'La cita no existe' })
+        expect(await rows(foreign.id)).toEqual([])
+      })
+
+      it('no se puede quitar el aviso de la cita de otra empresa', async () => {
+        const [mine, theirs] = [await newOrg(), await newOrg()]
+        const foreign = await create(theirs, { date: SUNDAY })
+        await mark(theirs, foreign.id)
+        await agendaRepository.clearReminder(mine, foreign.id) // aunque se intente a nivel de base de datos
+        expect(await rows(foreign.id)).toHaveLength(1)
+      })
+
+      it('al eliminar la cita se borra su aviso', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        await mark(org, a.id)
+        await agenda.remove(userId, { organizationId: org, appointmentId: a.id })
+        expect(await rows(a.id)).toEqual([])
+      })
+
+      it('un aviso de otra cita no se mezcla: cada una tiene el suyo', async () => {
+        const org = await newOrg()
+        const [a, b] = [await create(org, { title: 'A', date: SUNDAY, time: '09:00' }), await create(org, { title: 'B', date: SUNDAY, time: '11:00' })]
+        await mark(org, a.id)
+        const items = (await reminders(org)).items
+        expect(items.map((i) => [i.title, i.sentAt !== null])).toEqual([['A', true], ['B', false]])
+        void b
+      })
+    })
+
+    describe('la plantilla del mensaje', () => {
+      const save = (org: string, template: string | null, svc = agenda) => svc.saveReminderTemplate(userId, { organizationId: org, template })
+
+      it('al principio rige el texto por defecto', async () => {
+        const org = await newOrg()
+        expect(await agenda.getReminderTemplate(userId, org)).toMatchObject({ usesDefaultTemplate: true, template: expect.stringContaining('te recordamos tu cita') })
+        expect((await reminders(org)).usesDefaultTemplate).toBe(true)
+      })
+
+      it('una plantilla propia se guarda y es la que arma los mensajes', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY, contactName: 'Lucía' })
+        expect(await save(org, '  Hola {cliente} 👋 Te esperamos el {fecha} a las {hora}.  ')).toEqual({ template: 'Hola {cliente} 👋 Te esperamos el {fecha} a las {hora}.', usesDefaultTemplate: false })
+        const list = await reminders(org)
+        expect(list.usesDefaultTemplate).toBe(false)
+        expect(list.items[0].message).toBe('Hola Lucía 👋 Te esperamos el domingo 29 de noviembre a las 10:00.')
+        expect(new URL(list.items[0].link ?? 'https://x.test').searchParams.get('text')).toBeNull() // sin teléfono no hay enlace
+      })
+
+      it('el enlace lleva exactamente el mensaje de la plantilla, con emojis y saltos de línea', async () => {
+        const org = await newOrg()
+        await create(org, { date: SUNDAY, contactName: 'Lucía', contactPhone: '912345678' })
+        await save(org, 'Hola {cliente} 👋\nTu cita: {fecha}, {hora}')
+        const [item] = (await reminders(org)).items
+        expect(new URL(item.link!).searchParams.get('text')).toBe('Hola Lucía 👋\nTu cita: domingo 29 de noviembre, 10:00')
+      })
+
+      it('una plantilla rota no se guarda y se conserva la anterior', async () => {
+        const org = await newOrg()
+        await save(org, 'Cita {fecha} a las {hora}')
+        expect(await save(org, 'Hola {nombre}, {fecha} {hora}')).toMatchObject({ error: expect.stringMatching(/La variable \{nombre\} no existe/) })
+        expect(await save(org, 'Sin fecha ni hora')).toEqual({ error: 'El mensaje debe incluir {fecha} y {hora}' })
+        expect(await save(org, '   ')).toEqual({ error: 'Escribe el mensaje' })
+        expect(await save(org, '{fecha} {hora} {cliente')).toEqual({ error: 'Hay una llave { } sin cerrar o de más' })
+        expect((await agenda.getReminderTemplate(userId, org))).toEqual({ template: 'Cita {fecha} a las {hora}', usesDefaultTemplate: false })
+      })
+
+      it('con null se vuelve al texto por defecto', async () => {
+        const org = await newOrg()
+        await save(org, 'Cita {fecha} a las {hora}')
+        expect(await save(org, null)).toMatchObject({ usesDefaultTemplate: true, template: expect.stringContaining('te recordamos tu cita') })
+        expect(await agenda.getReminderTemplate(userId, org)).toMatchObject({ usesDefaultTemplate: true })
+        expect(await q(`select 1 from agenda_settings where organization_id=$1 and reminder_template is null`, [org])).toHaveLength(1)
+      })
+
+      it('guardar dos veces actualiza, no duplica', async () => {
+        const org = await newOrg()
+        await save(org, 'Uno {fecha} {hora}')
+        await save(org, 'Dos {fecha} {hora}')
+        expect(await q(`select 1 from agenda_settings where organization_id=$1`, [org])).toHaveLength(1)
+        expect((await agenda.getReminderTemplate(userId, org))).toMatchObject({ template: 'Dos {fecha} {hora}' })
+      })
+
+      it('cada empresa tiene la suya', async () => {
+        const [a, b] = [await newOrg(), await newOrg()]
+        await save(a, 'Solo de A {fecha} {hora}')
+        expect(await agenda.getReminderTemplate(userId, b)).toMatchObject({ usesDefaultTemplate: true })
+      })
+
+      it('la base rechaza una plantilla vacía o de más de 1000 caracteres aunque la aplicación falle', async () => {
+        const org = await newOrg()
+        const put = (value: string) => q(`insert into agenda_settings(organization_id, reminder_template) values ($1,$2) on conflict (organization_id) do update set reminder_template=excluded.reminder_template`, [org, value])
+        await expect(put('   ')).rejects.toMatchObject({ message: expect.stringMatching(/agenda_settings_template_check/) })
+        await expect(put('x'.repeat(1001))).rejects.toMatchObject({ message: expect.stringMatching(/agenda_settings_template_check/) })
+        await expect(put('x'.repeat(1000))).resolves.toBeDefined()
+      })
+    })
+
+    describe('permisos y base de datos', () => {
+      it('ver la lista y la plantilla pide permiso de lectura; avisar, desavisar y guardar la plantilla, el de escritura', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        const reader = serviceFor(['gestion.agenda.read'])
+        const writer = serviceFor(['gestion.agenda.write'])
+        const nobody = serviceFor([])
+        expect((await reminders(org, 'manana', reader)).items).toHaveLength(1)
+        expect(await reader.getReminderTemplate(userId, org)).toMatchObject({ usesDefaultTemplate: true })
+        expect(await reader.markReminderSent(userId, { organizationId: org, appointmentId: a.id })).toEqual({ error: 'No tienes permisos para modificar la agenda' })
+        expect(await reader.unmarkReminderSent(userId, { organizationId: org, appointmentId: a.id })).toEqual({ error: 'No tienes permisos para modificar la agenda' })
+        expect(await reader.saveReminderTemplate(userId, { organizationId: org, template: null })).toEqual({ error: 'No tienes permisos para modificar la agenda' })
+        expect(await writer.listReminders(userId, { organizationId: org, range: 'manana' })).toEqual({ error: 'No tienes permisos para ver la agenda' })
+        expect(await nobody.listReminders(userId, { organizationId: org, range: 'manana' })).toEqual({ error: 'No tienes permisos para ver la agenda' })
+        expect(await nobody.getReminderTemplate(userId, org)).toEqual({ error: 'No tienes permisos para ver la agenda' })
+        expect(await q(`select 1 from appointment_reminders where appointment_id=$1`, [a.id])).toEqual([])
+      })
+
+      it('las tablas nuevas tienen RLS sin políticas y el SQL 008 se puede aplicar dos veces', async () => {
+        for (const table of ['agenda_settings', 'appointment_reminders']) {
+          expect((await q<{ relrowsecurity: boolean }>(`select relrowsecurity from pg_class where relname=$1`, [table]))[0].relrowsecurity).toBe(true)
+          expect(await q(`select 1 from pg_policies where tablename=$1`, [table])).toEqual([])
+        }
+        await expect(client.exec(readFileSync(resolve(process.cwd(), 'db/sql/008_agenda_reminders.sql'), 'utf8'))).resolves.not.toThrow()
+      })
+
+      it('al borrar la empresa se borran sus ajustes y avisos', async () => {
+        const org = await newOrg()
+        const a = await create(org, { date: SUNDAY })
+        await agenda.markReminderSent(userId, { organizationId: org, appointmentId: a.id })
+        await agenda.saveReminderTemplate(userId, { organizationId: org, template: 'X {fecha} {hora}' })
+        await q(`delete from organizations where id=$1`, [org])
+        expect(await q(`select 1 from appointment_reminders where organization_id=$1`, [org])).toEqual([])
+        expect(await q(`select 1 from agenda_settings where organization_id=$1`, [org])).toEqual([])
+      })
+    })
+  })
+
   describe('permisos', () => {
     it('quien solo puede leer ve la agenda y los profesionales, pero no modifica nada', async () => {
       const org = await newOrg()
@@ -483,7 +978,7 @@ describe.skipIf(!hasPglite)('Agenda contra Postgres real', () => {
       const mine = await newOrg()
       const theirs = await newOrg()
       const foreign = await create(theirs, { title: 'Ajena' })
-      const patch = { resourceId: null, customerId: null, title: 'Hackeada', contactName: null, notes: null, startsAt: new Date('2026-11-28T20:00:00Z'), endsAt: new Date('2026-11-28T21:00:00Z') }
+      const patch = { resourceId: null, customerId: null, title: 'Hackeada', contactName: null, contactPhone: null, notes: null, startsAt: new Date('2026-11-28T20:00:00Z'), endsAt: new Date('2026-11-28T21:00:00Z') }
 
       expect(await agendaRepository.findById(mine, foreign.id)).toBeUndefined()
       expect(await agendaRepository.update(mine, foreign.id, patch)).toBeUndefined()

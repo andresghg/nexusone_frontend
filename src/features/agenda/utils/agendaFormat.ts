@@ -23,10 +23,25 @@ export function formatWeekRange(from: string, to: string, locale: string): strin
   }
 }
 
+/** "noviembre de 2026" para el encabezado de la vista del mes. */
+export const formatMonthHeading = (date: string, locale: string) => safe(locale, { month: 'long', year: 'numeric' }, date)
+
+/** "lun" para la cabecera de una columna de la grilla del mes. */
+export const formatWeekdayShort = (date: string, locale: string) => safe(locale, { weekday: 'short' }, date)
+
 /** 45 → "45 min", 60 → "1 h", 90 → "1 h 30 min". */
 export function formatDuration(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`
+}
+
+/** Cuándo se avisó una cita, en la hora de la empresa: "9 dic, 14:05". */
+export function formatSentAt(iso: string, timezone: string, locale: string): string {
+  try {
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: timezone }).format(new Date(iso)).replace(/\.(?=\s|,|$)/g, '')
+  } catch {
+    return iso
+  }
 }

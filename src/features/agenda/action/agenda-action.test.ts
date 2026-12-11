@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createAppointmentAction, createResourceAction, removeAppointmentAction, setAppointmentStatusAction, setResourceActiveAction,
-  updateAppointmentAction, updateResourceAction,
+  listRemindersAction, markReminderSentAction, saveAgendaHoursAction, saveReminderTemplateAction, unmarkReminderSentAction, updateAppointmentAction, updateResourceAction,
 } from './agenda-action'
 
 const { service, getAuthUserId, revalidatePath } = vi.hoisted(() => ({
-  service: { create: vi.fn(), update: vi.fn(), setStatus: vi.fn(), remove: vi.fn(), createResource: vi.fn(), updateResource: vi.fn(), setResourceActive: vi.fn() },
+  service: { create: vi.fn(), update: vi.fn(), setStatus: vi.fn(), remove: vi.fn(), createResource: vi.fn(), updateResource: vi.fn(), setResourceActive: vi.fn(), saveHours: vi.fn(), listReminders: vi.fn(), markReminderSent: vi.fn(), unmarkReminderSent: vi.fn(), saveReminderTemplate: vi.fn() },
   getAuthUserId: vi.fn(),
   revalidatePath: vi.fn(),
 }))
@@ -159,5 +159,100 @@ describe('acciones de profesionales', () => {
     getAuthUserId.mockResolvedValue('user-1')
     fn.mockRejectedValue(new Error('boom'))
     expect(await run()).toEqual({ error: 'Ocurrió un error inesperado. Inténtalo de nuevo', success: '', resource: null })
+  })
+})
+
+describe('saveAgendaHoursAction', () => {
+  const hours = [{ weekday: 1, closed: false, open: '09:00', close: '18:00' }]
+  const input = { organizationId: ORG, days: hours }
+
+  it('con éxito devuelve el horario guardado y refresca la agenda', async () => {
+    service.saveHours.mockResolvedValue({ hours })
+    expect(await saveAgendaHoursAction(input)).toEqual({ error: '', success: 'Horario guardado', hours })
+    expect(service.saveHours).toHaveBeenCalledWith('user-1', input)
+    expect(revalidatePath).toHaveBeenCalledWith(PATH, 'page')
+  })
+  it('un error del servicio se devuelve tal cual y no refresca', async () => {
+    service.saveHours.mockResolvedValue({ error: 'Deja al menos un día abierto' })
+    expect(await saveAgendaHoursAction(input)).toEqual({ error: 'Deja al menos un día abierto', success: '', hours: null })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it('sin sesión no llama al servicio', async () => {
+    getAuthUserId.mockResolvedValue(null)
+    expect(await saveAgendaHoursAction(input)).toEqual({ error: 'Sesión no válida', success: '', hours: null })
+    expect(service.saveHours).not.toHaveBeenCalled()
+  })
+  it('un fallo inesperado da un mensaje genérico y queda en el registro', async () => {
+    service.saveHours.mockRejectedValue(new Error('boom'))
+    expect(await saveAgendaHoursAction(input)).toEqual({ error: 'Ocurrió un error inesperado. Inténtalo de nuevo', success: '', hours: null })
+    expect(logged).toHaveBeenCalled()
+  })
+})
+
+describe('recordatorios', () => {
+  const ids = { organizationId: ORG, appointmentId: '22222222-2222-4222-8222-222222222222' }
+
+  describe('listRemindersAction', () => {
+    const list = { range: 'manana', from: '2026-12-01', to: '2026-12-01', items: [], template: 'T', usesDefaultTemplate: true }
+    it('devuelve la lista del servicio', async () => {
+      service.listReminders.mockResolvedValue({ reminders: list })
+      expect(await listRemindersAction({ organizationId: ORG, range: 'manana' })).toEqual({ error: '', reminders: list })
+      expect(service.listReminders).toHaveBeenCalledWith('user-1', { organizationId: ORG, range: 'manana' })
+    })
+    it('un error del servicio se devuelve tal cual', async () => {
+      service.listReminders.mockResolvedValue({ error: 'No tienes permisos para ver la agenda' })
+      expect(await listRemindersAction({ organizationId: ORG, range: 'manana' })).toEqual({ error: 'No tienes permisos para ver la agenda', reminders: null })
+    })
+    it('sin sesión no llama al servicio', async () => {
+      getAuthUserId.mockResolvedValue(null)
+      expect(await listRemindersAction({ organizationId: ORG, range: 'manana' })).toEqual({ error: 'Sesión no válida', reminders: null })
+      expect(service.listReminders).not.toHaveBeenCalled()
+    })
+    it('un fallo inesperado da un mensaje genérico', async () => {
+      service.listReminders.mockRejectedValue(new Error('boom'))
+      expect(await listRemindersAction({ organizationId: ORG, range: 'manana' })).toEqual({ error: 'Ocurrió un error inesperado. Inténtalo de nuevo', reminders: null })
+      expect(logged).toHaveBeenCalled()
+    })
+  })
+
+  describe.each([
+    ['markReminderSentAction', markReminderSentAction, 'markReminderSent'],
+    ['unmarkReminderSentAction', unmarkReminderSentAction, 'unmarkReminderSent'],
+  ] as const)('%s', (_name, action, method) => {
+    it('sin error devuelve vacío y no refresca la agenda', async () => {
+      service[method].mockResolvedValue({ ok: true })
+      expect(await action(ids)).toEqual({ error: '' })
+      expect(service[method]).toHaveBeenCalledWith('user-1', ids)
+      expect(revalidatePath).not.toHaveBeenCalled()
+    })
+    it('un error del servicio se devuelve tal cual', async () => {
+      service[method].mockResolvedValue({ error: 'La cita no existe' })
+      expect(await action(ids)).toEqual({ error: 'La cita no existe' })
+    })
+    it('sin sesión no llama al servicio', async () => {
+      getAuthUserId.mockResolvedValue(null)
+      expect(await action(ids)).toEqual({ error: 'Sesión no válida' })
+      expect(service[method]).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('saveReminderTemplateAction', () => {
+    it('al guardar avisa y devuelve la plantilla', async () => {
+      service.saveReminderTemplate.mockResolvedValue({ template: 'Cita {fecha} {hora}', usesDefaultTemplate: false })
+      expect(await saveReminderTemplateAction({ organizationId: ORG, template: 'Cita {fecha} {hora}' })).toEqual({ error: '', success: 'Mensaje guardado', template: 'Cita {fecha} {hora}', usesDefaultTemplate: false })
+    })
+    it('al volver al texto por defecto lo dice distinto', async () => {
+      service.saveReminderTemplate.mockResolvedValue({ template: 'Por defecto', usesDefaultTemplate: true })
+      expect(await saveReminderTemplateAction({ organizationId: ORG, template: null })).toMatchObject({ success: 'Mensaje restablecido', usesDefaultTemplate: true })
+    })
+    it('una plantilla rota devuelve el motivo y no guarda nada', async () => {
+      service.saveReminderTemplate.mockResolvedValue({ error: 'El mensaje debe incluir {fecha} y {hora}' })
+      expect(await saveReminderTemplateAction({ organizationId: ORG, template: 'x' })).toEqual({ error: 'El mensaje debe incluir {fecha} y {hora}', success: '', template: null, usesDefaultTemplate: false })
+    })
+    it('sin sesión no llama al servicio', async () => {
+      getAuthUserId.mockResolvedValue(null)
+      expect(await saveReminderTemplateAction({ organizationId: ORG, template: null })).toMatchObject({ error: 'Sesión no válida' })
+      expect(service.saveReminderTemplate).not.toHaveBeenCalled()
+    })
   })
 })

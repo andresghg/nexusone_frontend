@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AppointmentIdSchema, CreateAppointmentSchema, CreateResourceSchema, ListAppointmentsSchema, SetAppointmentStatusSchema,
-  SetResourceActiveSchema, UpdateAppointmentSchema, UpdateResourceSchema,
+  ListRemindersSchema, SaveHoursSchema, SaveReminderTemplateSchema, SetResourceActiveSchema, UpdateAppointmentSchema, UpdateResourceSchema,
 } from './agendaSchema'
 
 const ORG = '11111111-1111-4111-8111-111111111111'
@@ -117,5 +117,73 @@ describe('esquemas de profesionales', () => {
     expect(err(UpdateResourceSchema, { organizationId: ORG, name: 'Ana', color: 'blue' })).toBe('Profesional inválido')
     expect(SetResourceActiveSchema.safeParse({ organizationId: ORG, resourceId: ID, active: false }).success).toBe(true)
     expect(SetResourceActiveSchema.safeParse({ organizationId: ORG, resourceId: ID, active: 'no' }).success).toBe(false)
+  })
+})
+
+describe('SaveHoursSchema', () => {
+  const day = (weekday: number, over: Partial<{ closed: boolean; open: string; close: string }> = {}) => ({ weekday, closed: false, open: '09:00', close: '18:00', ...over })
+  const week = (over: Record<number, Partial<{ closed: boolean; open: string; close: string }>> = {}) => [1, 2, 3, 4, 5, 6, 7].map((n) => day(n, over[n]))
+  const withDays = (days: unknown) => ({ organizationId: ORG, days })
+
+  it('acepta una semana válida, con días cerrados y cierre a las 24:00', () => {
+    expect(SaveHoursSchema.safeParse(withDays(week({ 6: { open: '10:00', close: '14:00' }, 7: { closed: true }, 1: { close: '24:00' } }))).success).toBe(true)
+  })
+  it('un día cerrado no valida sus horas', () => {
+    expect(SaveHoursSchema.safeParse(withDays(week({ 7: { closed: true, open: 'xx', close: '' } }))).success).toBe(true)
+  })
+  it.each([
+    ['cierre igual a la apertura', { 2: { open: '09:00', close: '09:00' } }, 'La hora de cierre debe ser posterior a la de apertura'],
+    ['cierre antes de la apertura', { 2: { open: '18:00', close: '09:00' } }, 'La hora de cierre debe ser posterior a la de apertura'],
+    ['hora mal escrita', { 2: { open: '9:00' } }, 'Hora inválida'],
+    ['minutos que no son cuarto de hora', { 2: { open: '09:10' } }, 'Las horas van de 15 en 15 minutos'],
+    ['abrir a las 24:00', { 2: { open: '24:00', close: '24:00' } }, 'Hora de apertura inválida'],
+  ] as const)('rechaza %s', (_name, over, message) => expect(err(SaveHoursSchema, withDays(week(over)))).toBe(message))
+
+  it('exige los 7 días, sin repetir ninguno', () => {
+    expect(err(SaveHoursSchema, withDays(week().slice(0, 6)))).toBe('Faltan días en el horario')
+    expect(err(SaveHoursSchema, withDays([...week().slice(0, 6), day(1)]))).toBe('Cada día de la semana debe aparecer una vez')
+  })
+  it('exige al menos un día abierto', () => {
+    expect(err(SaveHoursSchema, withDays(week({ 1: { closed: true }, 2: { closed: true }, 3: { closed: true }, 4: { closed: true }, 5: { closed: true }, 6: { closed: true }, 7: { closed: true } })))).toBe('Deja al menos un día abierto')
+  })
+  it('rechaza un día de la semana fuera de 1 a 7 y una empresa inválida', () => {
+    expect(err(SaveHoursSchema, withDays([...week().slice(0, 6), day(8)]))).toBe('Día inválido')
+    expect(err(SaveHoursSchema, { organizationId: 'x', days: week() })).toBe('Empresa inválida')
+  })
+})
+
+describe('contactPhone', () => {
+  const base = { organizationId: ORG, title: 'Control', date: '2026-12-01', time: '10:00', durationMinutes: 30 }
+  it('es opcional: sin él queda vacío', () => expect(CreateAppointmentSchema.parse(base).contactPhone).toBe(''))
+  it('se recorta y se conserva tal como se escribió', () => expect(CreateAppointmentSchema.parse({ ...base, contactPhone: '  +56 9 1234 5678 ' }).contactPhone).toBe('+56 9 1234 5678'))
+  it('admite hasta 30 caracteres y rechaza más', () => {
+    expect(CreateAppointmentSchema.safeParse({ ...base, contactPhone: '9'.repeat(30) }).success).toBe(true)
+    expect(err(CreateAppointmentSchema, { ...base, contactPhone: '9'.repeat(31) })).toBe('El teléfono admite hasta 30 caracteres')
+  })
+})
+
+describe('ListRemindersSchema', () => {
+  it.each(['hoy', 'manana', '2dias', '7dias'])('acepta "%s"', (range) => expect(ListRemindersSchema.safeParse({ organizationId: ORG, range }).success).toBe(true))
+  it('rechaza cualquier otro rango y una empresa inválida', () => {
+    expect(err(ListRemindersSchema, { organizationId: ORG, range: 'mes' })).toBe('Rango inválido')
+    expect(err(ListRemindersSchema, { organizationId: ORG })).toBe('Rango inválido')
+    expect(err(ListRemindersSchema, { organizationId: 'x', range: 'manana' })).toBe('Empresa inválida')
+  })
+})
+
+describe('SaveReminderTemplateSchema', () => {
+  const parse = (template: unknown) => SaveReminderTemplateSchema.safeParse({ organizationId: ORG, template })
+  it('acepta una plantilla válida y null (volver al texto por defecto)', () => {
+    expect(parse('Cita {fecha} a las {hora}').success).toBe(true)
+    expect(parse(null).success).toBe(true)
+  })
+  it('rechaza una plantilla rota con el motivo', () => {
+    expect(err(SaveReminderTemplateSchema, { organizationId: ORG, template: 'Hola {nombre}, {fecha} {hora}' })).toMatch(/La variable \{nombre\} no existe/)
+    expect(err(SaveReminderTemplateSchema, { organizationId: ORG, template: 'Sin nada' })).toBe('El mensaje debe incluir {fecha} y {hora}')
+    expect(err(SaveReminderTemplateSchema, { organizationId: ORG, template: '' })).toBe('Escribe el mensaje')
+  })
+  it('rechaza algo que no es texto ni null', () => {
+    expect(parse(5).success).toBe(false)
+    expect(parse(undefined).success).toBe(false)
   })
 })

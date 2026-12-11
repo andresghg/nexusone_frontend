@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, foreignKey, index, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, foreignKey, index, pgTable, primaryKey, smallint, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { authUsers } from "drizzle-orm/supabase";
 import { customers } from "./billing";
 import { organizations } from "./organization";
@@ -35,6 +35,7 @@ export const appointments = pgTable(
     customerId: uuid("customer_id"),
     title: text("title").notNull(),
     contactName: text("contact_name"),
+    contactPhone: text("contact_phone"),
     notes: text("notes"),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
@@ -50,3 +51,40 @@ export const appointments = pgTable(
     index("appointments_org_resource_starts_idx").on(t.organizationId, t.resourceId, t.startsAt),
   ],
 );
+
+// Horario de atención por día (1 = lunes … 7 = domingo). Minutos desde las 00:00 locales; NULL en ambos = día cerrado.
+export const agendaHours = pgTable(
+  "agenda_hours",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    weekday: smallint("weekday").notNull(),
+    openMinute: smallint("open_minute"),
+    closeMinute: smallint("close_minute"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ name: "agenda_hours_pkey", columns: [t.organizationId, t.weekday] })],
+);
+
+// Ajustes de la agenda por empresa. reminderTemplate null = el texto por defecto de la aplicación.
+export const agendaSettings = pgTable("agenda_settings", {
+  organizationId: uuid("organization_id")
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  reminderTemplate: text("reminder_template"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Citas ya avisadas (una fila por cita). startsAt = la hora de la cita cuando se avisó: si se reprograma, el aviso deja de valer.
+export const appointmentReminders = pgTable("appointment_reminders", {
+  appointmentId: uuid("appointment_id")
+    .primaryKey()
+    .references(() => appointments.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  sentBy: uuid("sent_by").references(() => authUsers.id, { onDelete: "set null" }),
+  sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+});
