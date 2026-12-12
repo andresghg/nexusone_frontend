@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { installMatchMedia } from '@/hooks/hooks.test-util'
 import { AVAILABLE_MODULES } from '../data/businessProfiles'
 import { Landing } from './Landing'
 
+beforeEach(() => {
+  window.localStorage.clear()
+  installMatchMedia({ '(prefers-color-scheme: dark)': false }) // el selector de tema lee el tema del sistema
+})
 afterEach(cleanup)
 const href = (name: string | RegExp, scope: HTMLElement = document.body) => within(scope).getByRole('link', { name }).getAttribute('href')
 
@@ -46,14 +52,15 @@ describe('Landing · contenido honesto', () => {
   it('lista como disponibles exactamente los módulos que existen hoy', () => {
     render(<Landing signedIn={false} />)
     const section = screen.getByRole('region', { name: 'Lo que ya puedes usar hoy' })
-    const terms = within(section).getAllByRole('term').map((t) => t.textContent)
-    expect(terms).toEqual([...AVAILABLE_MODULES])
+    const names = within(section).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(names).toEqual([...AVAILABLE_MODULES])
   })
 
   it('la Agenda figura entre lo que ya se puede usar', () => {
     render(<Landing signedIn={false} />)
     const section = screen.getByRole('region', { name: 'Lo que ya puedes usar hoy' })
-    expect(within(section).getByText('Agenda').closest('div')!.textContent).toMatch(/profesionales/)
+    const agenda = within(section).getByRole('heading', { level: 3, name: 'Agenda' })
+    expect(agenda.parentElement!.textContent).toMatch(/profesionales/)
   })
 
   it('no menciona como disponible nada de lo que figura "Pronto"', () => {
@@ -78,6 +85,50 @@ describe('Landing · contenido honesto', () => {
       '2Definimos juntos qué debe incluir el módulo.',
       '3Lo desarrollamos y aparece en tu menú, junto a los demás.',
     ])
+  })
+})
+
+describe('Landing · secciones nuevas', () => {
+  it('tiene recorrido de módulos, cómo empezar, a medida, preguntas y cierre, cada uno nombrado', () => {
+    render(<Landing signedIn={false} />)
+    for (const name of ['Lo que ya puedes usar hoy', 'Así se empieza', 'Lo que no existe, lo construimos', 'Preguntas frecuentes']) {
+      expect(screen.getByRole('region', { name })).toBeTruthy()
+    }
+  })
+
+  it('los pasos para empezar son una lista ordenada de tres', () => {
+    render(<Landing signedIn={false} />)
+    expect(within(screen.getByRole('region', { name: 'Así se empieza' })).getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('las ilustraciones de los módulos están ocultas para el lector de pantalla y se avisa que son de ejemplo', () => {
+    const { container } = render(<Landing signedIn={false} />)
+    expect(container.querySelectorAll('#hoy [aria-hidden]').length).toBeGreaterThanOrEqual(5)
+    expect(screen.getByText(/ilustraciones con datos de ejemplo/)).toBeTruthy()
+  })
+
+  it('las preguntas se despliegan y la de recordatorios dice la verdad: no se envían solos', async () => {
+    render(<Landing signedIn={false} />)
+    const question = screen.getByRole('button', { name: '¿Cómo funcionan los recordatorios de la agenda?' })
+    expect(question.getAttribute('aria-expanded')).toBe('false')
+    await userEvent.click(question)
+    expect(question.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(/No se envían solos/)).toBeTruthy()
+  })
+
+  it('el pie enlaza a las secciones y esas secciones existen', () => {
+    const { container } = render(<Landing signedIn={false} />)
+    const footerNav = screen.getByRole('navigation', { name: 'Secciones' })
+    for (const anchor of ['#hoy', '#como-funciona', '#a-medida', '#preguntas']) {
+      expect(within(footerNav).getAllByRole('link').map((l) => l.getAttribute('href'))).toContain(anchor)
+      expect(container.querySelector(anchor)).not.toBeNull()
+    }
+  })
+
+  it('ofrece elegir el tema: Auto, Claro u Oscuro', () => {
+    render(<Landing signedIn={false} />)
+    const group = screen.getByRole('group', { name: 'Tema de la página' })
+    expect(within(group).getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['Auto', 'Claro', 'Oscuro'])
   })
 })
 

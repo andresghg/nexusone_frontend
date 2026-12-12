@@ -1,15 +1,11 @@
 import { SITE } from '@/config/site'
 import { AppLink } from '@/lib/router-adapter'
 import { Button } from '@/shared/components/ui/button'
+import { HOW_IT_STARTS, MODULE_TOURS } from '../data/landingContent'
 import { BusinessAdapter } from './BusinessAdapter'
-
-const AVAILABLE_NOW = [
-  { name: 'Facturación', text: 'Emite documentos de venta, registra cobros completos o parciales y corrige con notas de crédito.' },
-  { name: 'Clientes', text: 'Tu cartera de clientes ordenada y lista para usar al vender.' },
-  { name: 'Inventario', text: 'Controla el stock, fija un mínimo por producto y recibe un aviso cuando se esté acabando.' },
-  { name: 'Agenda', text: 'Citas por día y por semana, con profesionales si los necesitas, aviso cuando dos se cruzan y su estado: atendida, cancelada o no asistió.' },
-  { name: 'Reportes', text: 'Ventas, productos más vendidos, cobros por forma de pago y cuentas por cobrar, con descarga en PDF y Excel.' },
-] as const
+import { Faq } from './Faq'
+import { ModuleMock } from './ModuleMocks'
+import { ThemeSwitcher } from './ThemeSwitcher'
 
 const STEPS = [
   'Nos cuentas cómo trabaja tu negocio.',
@@ -35,6 +31,8 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
         <AppLink href="/" className="text-lg font-semibold tracking-tight">
           {SITE.name}
         </AppLink>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        <ThemeSwitcher />
         <nav aria-label="Principal" className="flex items-center gap-2">
           {!signedIn && (
             <Button asChild variant="ghost">
@@ -45,6 +43,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
             <AppLink href={primary.href}>{primary.label}</AppLink>
           </Button>
         </nav>
+        </div>
       </header>
 
       <main id="main-content">
@@ -68,40 +67,74 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
         </section>
 
         <section id="hoy" aria-labelledby="hoy-titulo" className="border-t bg-muted/30">
-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.4fr]">
-            <div className="max-w-md space-y-3">
-              <h2 id="hoy-titulo" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+          <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
+            <div className="max-w-xl space-y-3 pb-6">
+              <h2 id="hoy-titulo" className="text-3xl font-semibold tracking-tight sm:text-4xl">
                 Lo que ya puedes usar hoy
               </h2>
               <p className="text-muted-foreground">
                 Cada empresa activa solo los módulos que necesita, y los paga por separado: no cargas con lo que no usas.
               </p>
             </div>
-            <dl className="divide-y rounded-xl border bg-background">
-              {AVAILABLE_NOW.map((item) => (
-                <div key={item.name} className="grid gap-1 p-4 sm:grid-cols-[9rem_1fr] sm:gap-4">
-                  <dt className="font-medium">{item.name}</dt>
-                  <dd className="text-sm text-muted-foreground">{item.text}</dd>
+            <div>
+              {MODULE_TOURS.map((tour, index) => (
+                <div key={tour.name} className="grid items-center gap-8 border-t py-10 lg:grid-cols-2 lg:gap-16">
+                  <div className={index % 2 === 1 ? 'lg:order-2' : undefined}>
+                    <h3 className="text-2xl font-semibold tracking-tight">{tour.name}</h3>
+                    <p className="mt-2 text-muted-foreground">{tour.text}</p>
+                    <ul className="mt-4 space-y-1.5 text-sm">
+                      {tour.points.map((point) => (
+                        <li key={point} className="flex gap-2">
+                          <span aria-hidden className="text-muted-foreground">
+                            ✓
+                          </span>
+                          {point}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <ModuleMock name={tour.name} />
                 </div>
               ))}
-            </dl>
+            </div>
+            <p className="border-t pt-4 text-xs text-muted-foreground">Las pantallas son ilustraciones con datos de ejemplo, no la aplicación real.</p>
           </div>
         </section>
 
-        <section aria-labelledby="medida-titulo" className="border-t">
-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.4fr]">
+        <section id="como-funciona" aria-labelledby="como-titulo" className="border-t">
+          <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
+            <h2 id="como-titulo" className="max-w-xl pb-8 text-3xl font-semibold tracking-tight sm:text-4xl">
+              Así se empieza
+            </h2>
+            <ol className="grid gap-4 md:grid-cols-3">
+              {HOW_IT_STARTS.map((step, index) => (
+                <li key={step.title} className="rounded-2xl border bg-card p-6">
+                  <span aria-hidden className="text-3xl font-semibold text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <h3 className="mt-2 text-lg font-semibold">{step.title}</h3>
+                  <p className="mt-1 text-muted-foreground">{step.text}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section id="a-medida" aria-labelledby="medida-titulo" className="border-t bg-[#FFC83D] text-[#1a1a1a]">
+          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.2fr] lg:items-center">
             <div className="max-w-md space-y-3">
-              <h2 id="medida-titulo" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              <p className="text-sm font-semibold">A medida</p>
+              <h2 id="medida-titulo" className="text-3xl font-semibold tracking-tight sm:text-4xl">
                 Lo que no existe, lo construimos
               </h2>
-              <p className="text-muted-foreground">
+              <p>
                 NexusOne está pensado para crecer con quien lo usa. Si tu empresa trabaja con algo que el sistema no tiene —órdenes
                 de trabajo, rutas de reparto, comisiones— se desarrolla como un módulo nuevo.
               </p>
             </div>
-            <ol className="divide-y rounded-xl border">
+            <ol className="space-y-3">
               {STEPS.map((step, index) => (
-                <li key={step} className="flex items-center gap-4 p-4">
+                <li key={step} className="flex items-center gap-4 rounded-xl bg-[#1a1a1a] p-4 text-white">
                   <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FFC83D] text-sm font-semibold text-[#1a1a1a]">
                     {index + 1}
                   </span>
@@ -109,6 +142,15 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        <section id="preguntas" aria-labelledby="faq-titulo" className="border-t">
+          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.6fr]">
+            <h2 id="faq-titulo" className="max-w-sm text-3xl font-semibold tracking-tight sm:text-4xl">
+              Preguntas frecuentes
+            </h2>
+            <Faq />
           </div>
         </section>
 
@@ -133,7 +175,13 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
         <p>
           {SITE.name} · {SITE.tagline}
         </p>
-        {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
+        <nav aria-label="Secciones" className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <a href="#hoy">Qué incluye</a>
+          <a href="#como-funciona">Cómo empezar</a>
+          <a href="#a-medida">A medida</a>
+          <a href="#preguntas">Preguntas</a>
+          {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
+        </nav>
       </footer>
     </div>
   )

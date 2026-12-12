@@ -4,6 +4,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { THEME_KEY } from '@/lib/theme-script'
 
 type Theme = 'light' | 'dark'
+export type ThemePreference = Theme | 'system'
 
 /**
  * Dark mode por clase (`document.documentElement.classList`).
@@ -24,5 +25,10 @@ export function useTheme() {
 
   const toggleTheme = useCallback(() => setStored(theme === 'dark' ? 'light' : 'dark'), [theme, setStored])
 
-  return { theme, toggleTheme }
+  /** Lo que la persona eligió: 'system' mientras no haya elegido (o si volvió a "Auto"). */
+  const preference: ThemePreference = stored === 'light' || stored === 'dark' ? stored : 'system'
+  /** 'system' se guarda como texto: la regla de arriba y el script del <head> lo tratan como "sigue al sistema". */
+  const setPreference = useCallback((next: ThemePreference) => setStored(next), [setStored])
+
+  return { theme, toggleTheme, preference, setPreference }
 }

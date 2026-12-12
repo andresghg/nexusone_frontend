@@ -65,3 +65,23 @@ describe('useTheme', () => {
     expect(result.current.theme).toBe('dark')
   })
 })
+
+describe('useTheme · preferencia (Auto / Claro / Oscuro)', () => {
+  it('sin elección es "system"; con una elección guardada, esa', () => {
+    installMatchMedia({ [DARK]: false })
+    expect(renderHook(() => useTheme()).result.current.preference).toBe('system')
+    cleanup()
+    window.localStorage.setItem('nexus.theme', 'dark')
+    expect(renderHook(() => useTheme()).result.current.preference).toBe('dark')
+  })
+
+  it('setPreference("system") vuelve a seguir al sistema y el script del <head> lo entiende igual', () => {
+    installMatchMedia({ [DARK]: true })
+    window.localStorage.setItem('nexus.theme', 'light')
+    const { result } = renderHook(() => useTheme())
+    expect(result.current.theme).toBe('light')
+    act(() => result.current.setPreference('system'))
+    expect(result.current.theme).toBe('dark')
+    expect(result.current.preference).toBe('system')
+  })
+})

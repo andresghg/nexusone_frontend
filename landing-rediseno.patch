@@ -1,0 +1,599 @@
+diff --git a/src/features/landing/components/Faq.tsx b/src/features/landing/components/Faq.tsx
+new file mode 100644
+index 0000000..66afb03
+--- /dev/null
++++ b/src/features/landing/components/Faq.tsx
+@@ -0,0 +1,15 @@
++import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/components/ui/accordion'
++import { FAQ } from '../data/landingContent'
++
++export function Faq() {
++  return (
++    <Accordion type="single" collapsible className="w-full">
++      {FAQ.map((item, index) => (
++        <AccordionItem key={item.q} value={`faq-${index}`}>
++          <AccordionTrigger className="min-h-11 text-left text-base font-medium">{item.q}</AccordionTrigger>
++          <AccordionContent className="text-muted-foreground">{item.a}</AccordionContent>
++        </AccordionItem>
++      ))}
++    </Accordion>
++  )
++}
+diff --git a/src/features/landing/components/Landing.test.tsx b/src/features/landing/components/Landing.test.tsx
+index 1044194..ef6de2b 100644
+--- a/src/features/landing/components/Landing.test.tsx
++++ b/src/features/landing/components/Landing.test.tsx
+@@ -1,9 +1,15 @@
+ // @vitest-environment jsdom
+ import { cleanup, render, screen, within } from '@testing-library/react'
+-import { afterEach, describe, expect, it } from 'vitest'
++import userEvent from '@testing-library/user-event'
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++import { installMatchMedia } from '@/hooks/hooks.test-util'
+ import { AVAILABLE_MODULES } from '../data/businessProfiles'
+ import { Landing } from './Landing'
+ 
++beforeEach(() => {
++  window.localStorage.clear()
++  installMatchMedia({ '(prefers-color-scheme: dark)': false }) // el selector de tema lee el tema del sistema
++})
+ afterEach(cleanup)
+ const href = (name: string | RegExp, scope: HTMLElement = document.body) => within(scope).getByRole('link', { name }).getAttribute('href')
+ 
+@@ -46,14 +52,15 @@ describe('Landing · contenido honesto', () => {
+   it('lista como disponibles exactamente los módulos que existen hoy', () => {
+     render(<Landing signedIn={false} />)
+     const section = screen.getByRole('region', { name: 'Lo que ya puedes usar hoy' })
+-    const terms = within(section).getAllByRole('term').map((t) => t.textContent)
+-    expect(terms).toEqual([...AVAILABLE_MODULES])
++    const names = within(section).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
++    expect(names).toEqual([...AVAILABLE_MODULES])
+   })
+ 
+   it('la Agenda figura entre lo que ya se puede usar', () => {
+     render(<Landing signedIn={false} />)
+     const section = screen.getByRole('region', { name: 'Lo que ya puedes usar hoy' })
+-    expect(within(section).getByText('Agenda').closest('div')!.textContent).toMatch(/profesionales/)
++    const agenda = within(section).getByRole('heading', { level: 3, name: 'Agenda' })
++    expect(agenda.parentElement!.textContent).toMatch(/profesionales/)
+   })
+ 
+   it('no menciona como disponible nada de lo que figura "Pronto"', () => {
+@@ -81,6 +88,50 @@ describe('Landing · contenido honesto', () => {
+   })
+ })
+ 
++describe('Landing · secciones nuevas', () => {
++  it('tiene recorrido de módulos, cómo empezar, a medida, preguntas y cierre, cada uno nombrado', () => {
++    render(<Landing signedIn={false} />)
++    for (const name of ['Lo que ya puedes usar hoy', 'Así se empieza', 'Lo que no existe, lo construimos', 'Preguntas frecuentes']) {
++      expect(screen.getByRole('region', { name })).toBeTruthy()
++    }
++  })
++
++  it('los pasos para empezar son una lista ordenada de tres', () => {
++    render(<Landing signedIn={false} />)
++    expect(within(screen.getByRole('region', { name: 'Así se empieza' })).getAllByRole('listitem')).toHaveLength(3)
++  })
++
++  it('las ilustraciones de los módulos están ocultas para el lector de pantalla y se avisa que son de ejemplo', () => {
++    const { container } = render(<Landing signedIn={false} />)
++    expect(container.querySelectorAll('#hoy [aria-hidden]').length).toBeGreaterThanOrEqual(5)
++    expect(screen.getByText(/ilustraciones con datos de ejemplo/)).toBeTruthy()
++  })
++
++  it('las preguntas se despliegan y la de recordatorios dice la verdad: no se envían solos', async () => {
++    render(<Landing signedIn={false} />)
++    const question = screen.getByRole('button', { name: '¿Cómo funcionan los recordatorios de la agenda?' })
++    expect(question.getAttribute('aria-expanded')).toBe('false')
++    await userEvent.click(question)
++    expect(question.getAttribute('aria-expanded')).toBe('true')
++    expect(screen.getByText(/No se envían solos/)).toBeTruthy()
++  })
++
++  it('el pie enlaza a las secciones y esas secciones existen', () => {
++    const { container } = render(<Landing signedIn={false} />)
++    const footerNav = screen.getByRole('navigation', { name: 'Secciones' })
++    for (const anchor of ['#hoy', '#como-funciona', '#a-medida', '#preguntas']) {
++      expect(within(footerNav).getAllByRole('link').map((l) => l.getAttribute('href'))).toContain(anchor)
++      expect(container.querySelector(anchor)).not.toBeNull()
++    }
++  })
++
++  it('ofrece elegir el tema: Auto, Claro u Oscuro', () => {
++    render(<Landing signedIn={false} />)
++    const group = screen.getByRole('group', { name: 'Tema de la página' })
++    expect(within(group).getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['Auto', 'Claro', 'Oscuro'])
++  })
++})
++
+ describe('Landing · acciones según la sesión', () => {
+   it('sin sesión: crear cuenta, iniciar sesión, y nunca "Ir a mi panel"', () => {
+     render(<Landing signedIn={false} />)
+diff --git a/src/features/landing/components/Landing.tsx b/src/features/landing/components/Landing.tsx
+index 4536140..54c0153 100644
+--- a/src/features/landing/components/Landing.tsx
++++ b/src/features/landing/components/Landing.tsx
+@@ -1,15 +1,11 @@
+ import { SITE } from '@/config/site'
+ import { AppLink } from '@/lib/router-adapter'
+ import { Button } from '@/shared/components/ui/button'
++import { HOW_IT_STARTS, MODULE_TOURS } from '../data/landingContent'
+ import { BusinessAdapter } from './BusinessAdapter'
+-
+-const AVAILABLE_NOW = [
+-  { name: 'Facturación', text: 'Emite documentos de venta, registra cobros completos o parciales y corrige con notas de crédito.' },
+-  { name: 'Clientes', text: 'Tu cartera de clientes ordenada y lista para usar al vender.' },
+-  { name: 'Inventario', text: 'Controla el stock, fija un mínimo por producto y recibe un aviso cuando se esté acabando.' },
+-  { name: 'Agenda', text: 'Citas por día y por semana, con profesionales si los necesitas, aviso cuando dos se cruzan y su estado: atendida, cancelada o no asistió.' },
+-  { name: 'Reportes', text: 'Ventas, productos más vendidos, cobros por forma de pago y cuentas por cobrar, con descarga en PDF y Excel.' },
+-] as const
++import { Faq } from './Faq'
++import { ModuleMock } from './ModuleMocks'
++import { ThemeSwitcher } from './ThemeSwitcher'
+ 
+ const STEPS = [
+   'Nos cuentas cómo trabaja tu negocio.',
+@@ -35,6 +31,8 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+         <AppLink href="/" className="text-lg font-semibold tracking-tight">
+           {SITE.name}
+         </AppLink>
++        <div className="flex flex-wrap items-center justify-end gap-2">
++        <ThemeSwitcher />
+         <nav aria-label="Principal" className="flex items-center gap-2">
+           {!signedIn && (
+             <Button asChild variant="ghost">
+@@ -45,6 +43,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+             <AppLink href={primary.href}>{primary.label}</AppLink>
+           </Button>
+         </nav>
++        </div>
+       </header>
+ 
+       <main id="main-content">
+@@ -68,40 +67,74 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+         </section>
+ 
+         <section id="hoy" aria-labelledby="hoy-titulo" className="border-t bg-muted/30">
+-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.4fr]">
+-            <div className="max-w-md space-y-3">
+-              <h2 id="hoy-titulo" className="text-2xl font-semibold tracking-tight sm:text-3xl">
++          <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
++            <div className="max-w-xl space-y-3 pb-6">
++              <h2 id="hoy-titulo" className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                 Lo que ya puedes usar hoy
+               </h2>
+               <p className="text-muted-foreground">
+                 Cada empresa activa solo los módulos que necesita, y los paga por separado: no cargas con lo que no usas.
+               </p>
+             </div>
+-            <dl className="divide-y rounded-xl border bg-background">
+-              {AVAILABLE_NOW.map((item) => (
+-                <div key={item.name} className="grid gap-1 p-4 sm:grid-cols-[9rem_1fr] sm:gap-4">
+-                  <dt className="font-medium">{item.name}</dt>
+-                  <dd className="text-sm text-muted-foreground">{item.text}</dd>
++            <div>
++              {MODULE_TOURS.map((tour, index) => (
++                <div key={tour.name} className="grid items-center gap-8 border-t py-10 lg:grid-cols-2 lg:gap-16">
++                  <div className={index % 2 === 1 ? 'lg:order-2' : undefined}>
++                    <h3 className="text-2xl font-semibold tracking-tight">{tour.name}</h3>
++                    <p className="mt-2 text-muted-foreground">{tour.text}</p>
++                    <ul className="mt-4 space-y-1.5 text-sm">
++                      {tour.points.map((point) => (
++                        <li key={point} className="flex gap-2">
++                          <span aria-hidden className="text-muted-foreground">
++                            ✓
++                          </span>
++                          {point}
++                        </li>
++                      ))}
++                    </ul>
++                  </div>
++                  <ModuleMock name={tour.name} />
+                 </div>
+               ))}
+-            </dl>
++            </div>
++            <p className="border-t pt-4 text-xs text-muted-foreground">Las pantallas son ilustraciones con datos de ejemplo, no la aplicación real.</p>
+           </div>
+         </section>
+ 
+-        <section aria-labelledby="medida-titulo" className="border-t">
+-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.4fr]">
++        <section id="como-funciona" aria-labelledby="como-titulo" className="border-t">
++          <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
++            <h2 id="como-titulo" className="max-w-xl pb-8 text-3xl font-semibold tracking-tight sm:text-4xl">
++              Así se empieza
++            </h2>
++            <ol className="grid gap-4 md:grid-cols-3">
++              {HOW_IT_STARTS.map((step, index) => (
++                <li key={step.title} className="rounded-2xl border bg-card p-6">
++                  <span aria-hidden className="text-3xl font-semibold text-muted-foreground">
++                    {index + 1}
++                  </span>
++                  <h3 className="mt-2 text-lg font-semibold">{step.title}</h3>
++                  <p className="mt-1 text-muted-foreground">{step.text}</p>
++                </li>
++              ))}
++            </ol>
++          </div>
++        </section>
++
++        <section id="a-medida" aria-labelledby="medida-titulo" className="border-t bg-[#FFC83D] text-[#1a1a1a]">
++          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.2fr] lg:items-center">
+             <div className="max-w-md space-y-3">
+-              <h2 id="medida-titulo" className="text-2xl font-semibold tracking-tight sm:text-3xl">
++              <p className="text-sm font-semibold">A medida</p>
++              <h2 id="medida-titulo" className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                 Lo que no existe, lo construimos
+               </h2>
+-              <p className="text-muted-foreground">
++              <p>
+                 NexusOne está pensado para crecer con quien lo usa. Si tu empresa trabaja con algo que el sistema no tiene —órdenes
+                 de trabajo, rutas de reparto, comisiones— se desarrolla como un módulo nuevo.
+               </p>
+             </div>
+-            <ol className="divide-y rounded-xl border">
++            <ol className="space-y-3">
+               {STEPS.map((step, index) => (
+-                <li key={step} className="flex items-center gap-4 p-4">
++                <li key={step} className="flex items-center gap-4 rounded-xl bg-[#1a1a1a] p-4 text-white">
+                   <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FFC83D] text-sm font-semibold text-[#1a1a1a]">
+                     {index + 1}
+                   </span>
+@@ -112,6 +145,15 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+           </div>
+         </section>
+ 
++        <section id="preguntas" aria-labelledby="faq-titulo" className="border-t">
++          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 md:px-6 lg:grid-cols-[1fr_1.6fr]">
++            <h2 id="faq-titulo" className="max-w-sm text-3xl font-semibold tracking-tight sm:text-4xl">
++              Preguntas frecuentes
++            </h2>
++            <Faq />
++          </div>
++        </section>
++
+         <section aria-labelledby="cierre-titulo" className="border-t bg-foreground text-background">
+           <div className="mx-auto flex max-w-6xl flex-col items-start gap-5 px-4 py-14 md:px-6">
+             <h2 id="cierre-titulo" className="max-w-xl text-2xl font-semibold tracking-tight sm:text-3xl">
+@@ -133,7 +175,13 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+         <p>
+           {SITE.name} · {SITE.tagline}
+         </p>
+-        {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
++        <nav aria-label="Secciones" className="flex flex-wrap items-center gap-x-5 gap-y-1">
++          <a href="#hoy">Qué incluye</a>
++          <a href="#como-funciona">Cómo empezar</a>
++          <a href="#a-medida">A medida</a>
++          <a href="#preguntas">Preguntas</a>
++          {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
++        </nav>
+       </footer>
+     </div>
+   )
+diff --git a/src/features/landing/components/ModuleMocks.tsx b/src/features/landing/components/ModuleMocks.tsx
+new file mode 100644
+index 0000000..98523da
+--- /dev/null
++++ b/src/features/landing/components/ModuleMocks.tsx
+@@ -0,0 +1,102 @@
++import { ATTENTION, statusLook } from '@/features/agenda/utils/agendaColors'
++import type { AvailableModule } from '../data/businessProfiles'
++import { cn } from '@/lib/utils'
++
++/** Ilustraciones de cada módulo con datos de ejemplo (no son la aplicación real): van ocultas para el lector de pantalla. */
++const frame = 'rounded-2xl border bg-card p-4 shadow-sm'
++const line = 'flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2.5 text-sm'
++const badge = 'rounded-full border px-2 py-0.5 text-xs font-medium'
++
++function Facturacion() {
++  return (
++    <div className={cn(frame, 'space-y-2')}>
++      <p className="text-sm font-semibold">Documento de venta</p>
++      <div className={line}><span>Shampoo 250 ml</span><span className="text-muted-foreground">×2</span></div>
++      <div className={line}><span>Tinte castaño</span><span className="text-muted-foreground">×1</span></div>
++      <div className="flex flex-wrap gap-2 pt-1">
++        <span className={cn(badge, ATTENTION.badge)}>Cobro parcial</span>
++        <span className={cn(badge, 'text-muted-foreground')}>Nota de crédito disponible</span>
++      </div>
++    </div>
++  )
++}
++
++function Clientes() {
++  return (
++    <div className={cn(frame, 'space-y-2')}>
++      {['María Soto', 'Pedro Rojas', 'Ana Vera'].map((name) => (
++        <div key={name} className={line}>
++          <span className="flex items-center gap-3">
++            <span className="flex size-8 items-center justify-center rounded-full bg-muted text-xs font-semibold">{name.split(' ').map((w) => w[0]).join('')}</span>
++            {name}
++          </span>
++          <span className="text-xs text-muted-foreground">+56 9 ···· ····</span>
++        </div>
++      ))}
++    </div>
++  )
++}
++
++function Inventario() {
++  const rows = [
++    { name: 'Shampoo 250 ml', stock: 'Stock 18', width: 'w-3/4', low: false },
++    { name: 'Tinte castaño', stock: 'Stock 6', width: 'w-1/3', low: false },
++    { name: 'Mascarilla', stock: 'Stock 2', width: 'w-[10%]', low: true },
++  ]
++  return (
++    <div className={cn(frame, 'space-y-2')}>
++      {rows.map((row) => (
++        <div key={row.name} className="rounded-lg border bg-background px-3 py-2.5 text-sm">
++          <div className="flex items-center justify-between gap-3">
++            <span>{row.name}</span>
++            {row.low ? <span className={cn(badge, ATTENTION.badge)}>Stock bajo</span> : <span className="text-xs text-muted-foreground">{row.stock}</span>}
++          </div>
++          <div className="mt-2 h-1.5 rounded-full bg-muted"><div className={cn('h-full rounded-full', row.width, row.low ? 'bg-amber-500' : 'bg-foreground/70')} /></div>
++        </div>
++      ))}
++    </div>
++  )
++}
++
++function Agenda() {
++  const done = statusLook('completed')
++  const noShow = statusLook('no_show')
++  return (
++    <div className={cn(frame, 'space-y-2')}>
++      <p className="text-sm font-semibold">Jueves 10 de diciembre</p>
++      <div className={cn(line, 'border-l-4 border-l-blue-500')}><span><b>09:00</b> Corte · María</span><span className="text-xs text-muted-foreground">Pendiente</span></div>
++      <div className={cn(line, done?.card)}><span><b>10:00</b> Control · Pedro</span><span className={cn(badge, done?.badge)}>Atendida</span></div>
++      <div className={cn(line, ATTENTION.ring)}><span><b>11:30</b> Color · Ana</span><span className={cn(badge, ATTENTION.badge)}>Cruce de horario</span></div>
++      <div className={cn(line, noShow?.card)}><span><b>12:30</b> Limpieza · Luis</span><span className={cn(badge, noShow?.badge)}>No asistió</span></div>
++      <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">Recordatorio: abre WhatsApp con el mensaje escrito</p>
++    </div>
++  )
++}
++
++function Reportes() {
++  return (
++    <div className={frame}>
++      <p className="mb-3 text-sm font-semibold">Reporte del mes</p>
++      <div className="flex h-28 items-end gap-3">
++        {['h-1/2', 'h-4/5', 'h-3/5', 'h-full', 'h-[88%]'].map((height, i) => (
++          <span key={i} className={cn('flex-1 rounded-t bg-foreground/80', height)} />
++        ))}
++      </div>
++      <div className="mt-4 flex gap-2 text-sm font-medium">
++        <span className="rounded-md border px-3 py-1.5">PDF</span>
++        <span className="rounded-md border px-3 py-1.5">Excel</span>
++      </div>
++    </div>
++  )
++}
++
++const MOCKS: Record<AvailableModule, () => React.JSX.Element> = { Facturación: Facturacion, Clientes, Inventario, Agenda, Reportes }
++
++export function ModuleMock({ name }: { name: AvailableModule }) {
++  const Mock = MOCKS[name]
++  return (
++    <div aria-hidden>
++      <Mock />
++    </div>
++  )
++}
+diff --git a/src/features/landing/components/ThemeSwitcher.test.tsx b/src/features/landing/components/ThemeSwitcher.test.tsx
+new file mode 100644
+index 0000000..62d0172
+--- /dev/null
++++ b/src/features/landing/components/ThemeSwitcher.test.tsx
+@@ -0,0 +1,46 @@
++// @vitest-environment jsdom
++import { cleanup, render, screen } from '@testing-library/react'
++import userEvent from '@testing-library/user-event'
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++import { installMatchMedia } from '@/hooks/hooks.test-util'
++import { ThemeSwitcher } from './ThemeSwitcher'
++
++const DARK = '(prefers-color-scheme: dark)'
++const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement
++
++beforeEach(() => {
++  window.localStorage.clear()
++  document.documentElement.classList.remove('dark')
++})
++afterEach(cleanup)
++
++describe('ThemeSwitcher', () => {
++  it('sin elección previa queda en "Auto" y sigue al sistema', () => {
++    installMatchMedia({ [DARK]: true })
++    render(<ThemeSwitcher />)
++    expect(radio('Auto').checked).toBe(true)
++    expect(document.documentElement.classList.contains('dark')).toBe(true)
++  })
++
++  it('elegir "Claro" u "Oscuro" manda sobre el sistema y se guarda', async () => {
++    installMatchMedia({ [DARK]: true })
++    render(<ThemeSwitcher />)
++    await userEvent.click(radio('Claro'))
++    expect(radio('Claro').checked).toBe(true)
++    expect(document.documentElement.classList.contains('dark')).toBe(false)
++    expect(window.localStorage.getItem('nexus.theme')).toBe('light')
++    await userEvent.click(radio('Oscuro'))
++    expect(document.documentElement.classList.contains('dark')).toBe(true)
++    expect(window.localStorage.getItem('nexus.theme')).toBe('dark')
++  })
++
++  it('volver a "Auto" otra vez sigue al sistema', async () => {
++    installMatchMedia({ [DARK]: false })
++    window.localStorage.setItem('nexus.theme', 'dark')
++    render(<ThemeSwitcher />)
++    expect(radio('Oscuro').checked).toBe(true)
++    await userEvent.click(radio('Auto'))
++    expect(radio('Auto').checked).toBe(true)
++    expect(document.documentElement.classList.contains('dark')).toBe(false)
++  })
++})
+diff --git a/src/features/landing/components/ThemeSwitcher.tsx b/src/features/landing/components/ThemeSwitcher.tsx
+new file mode 100644
+index 0000000..6d073ab
+--- /dev/null
++++ b/src/features/landing/components/ThemeSwitcher.tsx
+@@ -0,0 +1,46 @@
++'use client'
++
++import { useId } from 'react'
++import { useTheme, type ThemePreference } from '@/hooks/use-theme'
++import { cn } from '@/lib/utils'
++
++const OPTIONS: { value: ThemePreference; label: string }[] = [
++  { value: 'system', label: 'Auto' },
++  { value: 'light', label: 'Claro' },
++  { value: 'dark', label: 'Oscuro' },
++]
++
++/** Elegir el tema a mano o dejar que siga al sistema (igual que el panel). Radios reales, zonas táctiles de 44 px. */
++export function ThemeSwitcher() {
++  const { preference, setPreference } = useTheme()
++  const name = useId()
++
++  return (
++    <fieldset className="m-0 border-0 p-0">
++      <legend className="sr-only">Tema de la página</legend>
++      <div className="flex gap-0.5 rounded-lg border p-0.5">
++        {OPTIONS.map((option) => (
++          <label key={option.value} className="relative">
++            <input
++              type="radio"
++              name={name}
++              value={option.value}
++              checked={preference === option.value}
++              onChange={() => setPreference(option.value)}
++              className="peer sr-only"
++            />
++            <span
++              className={cn(
++                'flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors',
++                'hover:text-foreground peer-checked:bg-foreground peer-checked:text-background',
++                'peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background',
++              )}
++            >
++              {option.label}
++            </span>
++          </label>
++        ))}
++      </div>
++    </fieldset>
++  )
++}
+diff --git a/src/features/landing/data/landingContent.ts b/src/features/landing/data/landingContent.ts
+new file mode 100644
+index 0000000..035394c
+--- /dev/null
++++ b/src/features/landing/data/landingContent.ts
+@@ -0,0 +1,55 @@
++import type { AvailableModule } from './businessProfiles'
++
++/**
++ * Lo que la landing cuenta de cada módulo. Solo hechos que el producto ya cumple: `businessProfiles.test.ts` comprueba
++ * que los nombres existan en la navegación y no estén como "Pronto".
++ */
++export type ModuleTourItem = { name: AvailableModule; text: string; points: string[] }
++
++export const MODULE_TOURS: ModuleTourItem[] = [
++  {
++    name: 'Facturación',
++    text: 'Emite documentos de venta, registra cobros completos o parciales y corrige con notas de crédito.',
++    points: ['Documentos de venta para tus clientes', 'Cobros completos o parciales', 'Notas de crédito para corregir'],
++  },
++  {
++    name: 'Clientes',
++    text: 'Tu cartera de clientes ordenada y lista para usar al vender.',
++    points: ['Una ficha por cliente', 'Lista para elegir al vender', 'Con su teléfono, para avisarle de sus citas'],
++  },
++  {
++    name: 'Inventario',
++    text: 'Controla el stock, fija un mínimo por producto y recibe un aviso cuando se esté acabando.',
++    points: ['El stock de cada producto', 'Un mínimo por producto', 'Aviso cuando se esté acabando'],
++  },
++  {
++    name: 'Agenda',
++    text: 'Citas por día y por semana, con profesionales si los necesitas, aviso cuando dos se cruzan y su estado: atendida, cancelada o no asistió.',
++    points: ['Citas por día, semana y mes', 'Profesionales, si los necesitas', 'Aviso cuando dos citas se cruzan', 'Recordatorio por WhatsApp con el mensaje ya escrito'],
++  },
++  {
++    name: 'Reportes',
++    text: 'Ventas, productos más vendidos, cobros por forma de pago y cuentas por cobrar, con descarga en PDF y Excel.',
++    points: ['Ventas y productos más vendidos', 'Cobros por forma de pago', 'Cuentas por cobrar', 'Descarga en PDF y Excel'],
++  },
++]
++
++export const HOW_IT_STARTS = [
++  { title: 'Crea tu cuenta y tu empresa', text: 'Registras tu negocio y entras a tu panel.' },
++  { title: 'Activa lo que necesitas', text: 'Cada empresa elige sus módulos y los paga por separado.' },
++  { title: 'Empieza a usarlo', text: 'Suma otros módulos cuando los necesites, o pídenos uno a medida.' },
++] as const
++
++export const FAQ = [
++  { q: '¿Tengo que contratar todos los módulos?', a: 'No. Cada empresa activa solo los que necesita y los paga por separado: no cargas con lo que no usas.' },
++  {
++    q: '¿Cómo funcionan los recordatorios de la agenda?',
++    a: 'En cada cita por avisar se abre WhatsApp con el mensaje ya escrito y tú lo envías. La cita queda marcada como avisada. No se envían solos.',
++  },
++  { q: '¿Qué pasa si trabajo con varios profesionales?', a: 'Cada profesional tiene su color en la agenda, y el sistema te avisa cuando dos citas se cruzan.' },
++  { q: '¿Puedo descargar mis reportes?', a: 'Sí, en PDF y en Excel.' },
++  {
++    q: '¿Qué es un módulo a medida?',
++    a: 'Algo que el sistema todavía no tiene, como las órdenes de trabajo de un taller. Lo conversamos, se desarrolla y aparece en tu menú junto a los demás.',
++  },
++] as const
+diff --git a/src/hooks/use-theme.test.ts b/src/hooks/use-theme.test.ts
+index 461cee1..fdf628b 100644
+--- a/src/hooks/use-theme.test.ts
++++ b/src/hooks/use-theme.test.ts
+@@ -65,3 +65,23 @@ describe('useTheme', () => {
+     expect(result.current.theme).toBe('dark')
+   })
+ })
++
++describe('useTheme · preferencia (Auto / Claro / Oscuro)', () => {
++  it('sin elección es "system"; con una elección guardada, esa', () => {
++    installMatchMedia({ [DARK]: false })
++    expect(renderHook(() => useTheme()).result.current.preference).toBe('system')
++    cleanup()
++    window.localStorage.setItem('nexus.theme', 'dark')
++    expect(renderHook(() => useTheme()).result.current.preference).toBe('dark')
++  })
++
++  it('setPreference("system") vuelve a seguir al sistema y el script del <head> lo entiende igual', () => {
++    installMatchMedia({ [DARK]: true })
++    window.localStorage.setItem('nexus.theme', 'light')
++    const { result } = renderHook(() => useTheme())
++    expect(result.current.theme).toBe('light')
++    act(() => result.current.setPreference('system'))
++    expect(result.current.theme).toBe('dark')
++    expect(result.current.preference).toBe('system')
++  })
++})
+diff --git a/src/hooks/use-theme.ts b/src/hooks/use-theme.ts
+index 4bd4fe8..6e9ca2a 100644
+--- a/src/hooks/use-theme.ts
++++ b/src/hooks/use-theme.ts
+@@ -4,6 +4,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
+ import { THEME_KEY } from '@/lib/theme-script'
+ 
+ type Theme = 'light' | 'dark'
++export type ThemePreference = Theme | 'system'
+ 
+ /**
+  * Dark mode por clase (`document.documentElement.classList`).
+@@ -24,5 +25,10 @@ export function useTheme() {
+ 
+   const toggleTheme = useCallback(() => setStored(theme === 'dark' ? 'light' : 'dark'), [theme, setStored])
+ 
+-  return { theme, toggleTheme }
++  /** Lo que la persona eligió: 'system' mientras no haya elegido (o si volvió a "Auto"). */
++  const preference: ThemePreference = stored === 'light' || stored === 'dark' ? stored : 'system'
++  /** 'system' se guarda como texto: la regla de arriba y el script del <head> lo tratan como "sigue al sistema". */
++  const setPreference = useCallback((next: ThemePreference) => setStored(next), [setStored])
++
++  return { theme, toggleTheme, preference, setPreference }
+ }
