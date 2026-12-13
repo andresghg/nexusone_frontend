@@ -53,7 +53,7 @@ export class InvoiceIssuing {
       ...new Set(command.lines.flatMap((line) => (line.productId ? [line.productId] : []))),
     ].sort()
 
-    const locked = new Map<string, { price: string; taxRate: string | null; trackStock: boolean; active: boolean }>()
+    const locked = new Map<string, { price: string; taxRate: string | null; trackStock: boolean; active: boolean; stockOnHand: string }>()
     if (productIds.length > 0) {
       const rows = await tx
         .select({
@@ -62,6 +62,7 @@ export class InvoiceIssuing {
           taxRate: products.taxRate,
           trackStock: products.trackStock,
           active: products.active,
+          stockOnHand: products.stockOnHand,
         })
         .from(products)
         .where(and(eq(products.organizationId, organizationId), inArray(products.id, productIds)))
@@ -95,23 +96,10 @@ export class InvoiceIssuing {
     let deductions: { productId: string; milli: number }[] = []
     if (requests.length > 0) {
       const trackedIds = [...new Set(requests.map((request) => request.productId))]
-      const rows = await tx
-        .select({
-          productId: stockMovements.productId,
-          total: sql<string>`coalesce(sum(${stockMovements.delta}), 0)`,
-        })
-        .from(stockMovements)
-        .where(
-          and(
-            eq(stockMovements.organizationId, organizationId),
-            inArray(stockMovements.productId, trackedIds),
-          ),
-        )
-        .groupBy(stockMovements.productId)
-
+      // El saldo sale de la fila ya bloqueada del producto (stock_on_hand): sin sumar el historial de movimientos
       const plan = planStockDeductions(
         requests,
-        new Map(rows.map((row) => [row.productId, row.total])),
+        new Map(trackedIds.map((id) => [id, locked.get(id)?.stockOnHand ?? '0'])),
         command.allowNegativeStock,
       )
       if (!plan.ok) return { status: 'insufficient_stock', shortages: plan.shortages }

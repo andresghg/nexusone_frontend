@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import z from 'zod'
+import * as z from 'zod'
 import { ArrowLeft } from 'lucide-react'
 import { CreditNoteForm } from '@/features/billing/components/CreditNoteForm'
 import { invoiceService } from '@/features/billing/services/InvoiceService'

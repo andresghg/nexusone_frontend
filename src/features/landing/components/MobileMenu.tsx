@@ -6,12 +6,15 @@ import { AppLink } from '@/lib/router-adapter'
 import { Button } from '@/shared/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/shared/components/ui/sheet'
 import { SECTION_LINKS } from '../data/landingContent'
+import { PRIMARY_GUEST, PRIMARY_SIGNED_IN, useSignedIn } from './SessionAware'
 
-type Props = { signedIn: boolean; primary: { href: string; label: string } }
+type Props = { signedIn?: boolean }
 
 /** El menú del celular (el mismo gesto que el del panel): secciones de la página y acceso a la cuenta. Desde md no se muestra. */
-export function MobileMenu({ signedIn, primary }: Props) {
+export function MobileMenu({ signedIn: signedInProp }: Props) {
   const [open, setOpen] = useState(false)
+  const signedIn = useSignedIn(signedInProp)
+  const primary = signedIn ? PRIMARY_SIGNED_IN : PRIMARY_GUEST
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>

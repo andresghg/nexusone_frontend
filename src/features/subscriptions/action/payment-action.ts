@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { getAuthUserId } from '@/lib/supabase/get-user-id'
+import { getAuthUserId, getVerifiedUserId } from '@/lib/supabase/get-user-id'
 import { revalidateShell } from '@/lib/revalidate-shell'
 import { SimulatePaymentSchema, StartCheckoutSchema, type StartCheckoutInput } from '../schemas/paymentSchema'
 import { paymentService } from '../services/PaymentService'
@@ -14,7 +14,7 @@ export async function startCheckoutAction(input: StartCheckoutInput): Promise<{ 
   const data = StartCheckoutSchema.safeParse(input)
   if (!data.success) return { error: 'Datos inválidos', checkoutUrl: '' }
 
-  const userId = await getAuthUserId()
+  const userId = await getVerifiedUserId()
   if (!userId) return { error: 'Sesión no válida', checkoutUrl: '' }
 
   try {

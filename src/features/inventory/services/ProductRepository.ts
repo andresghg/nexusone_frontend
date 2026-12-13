@@ -61,19 +61,9 @@ export interface IProductRepository {
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&')
 
 class ProductRepository implements IProductRepository {
-  // Piezas comunes de las consultas: el stock de la empresa (suma de movimientos) y el WHERE.
+  // Piezas comunes de las consultas: el stock (columna mantenida por el trigger de db/sql/010) y el WHERE.
   private base(organizationId: string, filters: ProductFilters, extra: SQL[] = []) {
-    const stock = db.$with('stock').as(
-      db
-        .select({
-          productId: stockMovements.productId,
-          total: sql<string>`sum(${stockMovements.delta})`.as('total'),
-        })
-        .from(stockMovements)
-        .where(eq(stockMovements.organizationId, organizationId))
-        .groupBy(stockMovements.productId),
-    )
-    const stockTotal = sql<string>`coalesce(${stock.total}, 0)`
+    const stockTotal = sql<string>`${products.stockOnHand}`
 
     const conditions: SQL[] = [eq(products.organizationId, organizationId), ...extra]
 
@@ -95,7 +85,7 @@ class ProductRepository implements IProductRepository {
       conditions.push(eq(products.trackStock, true), sql`${stockTotal} <= ${products.minStock}`)
     }
 
-    return { stock, stockTotal, where: and(...conditions) }
+    return { stockTotal, where: and(...conditions) }
   }
 
   private query(
@@ -104,10 +94,9 @@ class ProductRepository implements IProductRepository {
     extra: SQL[] = [],
     pagination?: Pagination,
   ) {
-    const { stock, stockTotal, where } = this.base(organizationId, filters, extra)
+    const { stockTotal, where } = this.base(organizationId, filters, extra)
 
     const query = db
-      .with(stock)
       .select({
         id: products.id,
         categoryId: products.categoryId,
@@ -134,7 +123,6 @@ class ProductRepository implements IProductRepository {
           eq(productCategories.id, products.categoryId),
         ),
       )
-      .leftJoin(stock, eq(stock.productId, products.id))
       .where(where)
       .orderBy(asc(products.name), asc(products.id)) // el id desempata: la paginación no repite ni salta filas
       .$dynamic()
@@ -167,16 +155,11 @@ class ProductRepository implements IProductRepository {
   }
 
   async findPage(organizationId: string, filters: ProductFilters, pagination: Pagination) {
-    const { stock, where } = this.base(organizationId, filters)
+    const { where } = this.base(organizationId, filters)
 
     const [rows, [{ total }]] = await Promise.all([
       this.rows(organizationId, filters, [], pagination),
-      db
-        .with(stock)
-        .select({ total: count() })
-        .from(products)
-        .leftJoin(stock, eq(stock.productId, products.id))
-        .where(where),
+      db.select({ total: count() }).from(products).where(where),
     ])
     return { rows, total }
   }
@@ -247,12 +230,10 @@ class ProductRepository implements IProductRepository {
     return db.transaction(async (tx) => {
       // Los mismos filtros que la lista (incluido stock bajo): lo que se ve es lo que se cambia. Las filas
       // quedan bloqueadas para que nadie las modifique entre contarlas y actualizarlas.
-      const { stock, where } = this.base(organizationId, filters)
+      const { where } = this.base(organizationId, filters)
       const rows = await tx
-        .with(stock)
         .select({ id: products.id })
         .from(products)
-        .leftJoin(stock, eq(stock.productId, products.id))
         .where(where)
         .for('update', { of: products })
 
@@ -275,17 +256,12 @@ class ProductRepository implements IProductRepository {
   }
 
   async getLowStockCount(organizationId: string): Promise<number> {
-  const { stock, where } = this.base(organizationId, {
+  const { where } = this.base(organizationId, {
     status: 'active',
     lowStock: true,
   })
 
-  const [result] = await db
-    .with(stock)
-    .select({ total: count() })
-    .from(products)
-    .leftJoin(stock, eq(stock.productId, products.id))
-    .where(where)
+  const [result] = await db.select({ total: count() }).from(products).where(where)
 
   return result.total
 }

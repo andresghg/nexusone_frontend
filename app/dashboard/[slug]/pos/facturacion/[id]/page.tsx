@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation'
-import z from 'zod'
+import * as z from 'zod'
 import { InvoiceDetailView } from '@/features/billing/components/InvoiceDetailView'
 import { invoiceService } from '@/features/billing/services/InvoiceService'
 import {

@@ -12,7 +12,7 @@ const { startCheckout, simulate, getAuthUserId, revalidatePath, revalidateShell,
 }))
 
 vi.mock('../services/PaymentService', () => ({ paymentService: { startCheckout, simulate } }))
-vi.mock('@/lib/supabase/get-user-id', () => ({ getAuthUserId }))
+vi.mock('@/lib/supabase/get-user-id', () => ({ getAuthUserId, getVerifiedUserId: getAuthUserId }))
 vi.mock('next/cache', () => ({ revalidatePath }))
 vi.mock('@/lib/revalidate-shell', () => ({ revalidateShell }))
 vi.mock('next/navigation', () => ({ redirect }))

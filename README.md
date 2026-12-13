@@ -26,6 +26,8 @@ npm run dev                  # http://localhost:3000
 | Variable | Dónde se usa | Notas |
 |---|---|---|
 | `DATABASE_URL` | Solo servidor (Drizzle) | Usar el **pooler** de Supabase (puerto 6543); la conexión directa puede fallar por IPv6 |
+| `DB_POOL_MAX` | Solo servidor | Conexiones por instancia de la app. Por defecto 10; en hosting serverless usa 3 a 5 |
+| `PERF_LOG` | Solo servidor | `1` escribe en consola los tiempos medidos con `timed()` (`src/lib/timing.ts`). Opcional |
 | `NEXT_PUBLIC_SUPABASE_URL` | Cliente y servidor | |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Cliente y servidor | Clave pública (publishable); nunca la `service_role` |
 | `NEXT_PUBLIC_SITE_URL` | Redirecciones de auth | Por defecto `http://localhost:3000` |
@@ -41,6 +43,9 @@ npm run build        # compilación de producción
 npm run start        # servir la compilación
 npm run lint         # eslint
 npm test             # suite completa (vitest run)
+npm run test:unit    # sin las pruebas de integración (PGlite)
+npm run test:integration  # solo las de integración (necesita PGlite, ver Pruebas)
+npm run perf:bundle  # JS del cliente por ruta (después de build); --budget=160 falla si alguna lo supera
 npm run test:watch   # vitest en modo observación
 ```
 
@@ -219,3 +224,5 @@ npm i --no-save @electric-sql/pglite       # activa las pruebas de integración 
 4. Agregar la entrada en `src/config/navigation.ts` (sidebar, navbar, breadcrumbs y ⌘K se derivan de ahí).
 5. Crear la ruta en `app/dashboard/[slug]/<modulo>/page.tsx`, que solo compone la feature.
 6. Escribir los tests junto al código (y de integración si toca dinero, stock o fechas).
+7. Repasar [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md) (acceso cacheado, índices, streaming, peso del cliente) y correr
+   `npm run build && npm run perf:bundle -- --budget=160` antes de dar el módulo por terminado.

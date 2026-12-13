@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, boolean, jsonb, timestamp, unique } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, boolean, jsonb, timestamp, unique, index } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { authUsers } from "drizzle-orm/supabase";
 
@@ -34,10 +34,16 @@ export const organizationMembers = pgTable(
     role: text("role").notNull().default("member"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [unique().on(t.organizationId, t.userId)]
+  (t) => [
+    unique().on(t.organizationId, t.userId),
+    // db/sql/009: "mis empresas" filtra solo por usuario
+    index("organization_members_user_idx").on(t.userId, t.createdAt),
+  ]
 );
 
-export const organizationModules = pgTable("organization_modules", {
+export const organizationModules = pgTable(
+  "organization_modules",
+  {
   id: uuid("id").primaryKey().defaultRandom(),
   organizationId: uuid("organization_id")
     .notNull()
@@ -48,7 +54,10 @@ export const organizationModules = pgTable("organization_modules", {
   // Hasta cuándo está pagado el módulo. null = sin vencimiento (empresas anteriores al cobro)
   paidUntil: timestamp("paid_until", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+  },
+  // db/sql/009: los módulos de la empresa se leen en cada render del layout
+  (t) => [index("organization_modules_org_module_idx").on(t.organizationId, t.moduleKey)]
+);
 
 export const organizationInvitations = pgTable("organization_invitations", {
   id: uuid("id").primaryKey().defaultRandom(),

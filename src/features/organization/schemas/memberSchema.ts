@@ -1,4 +1,4 @@
-import z from 'zod'
+import * as z from 'zod'
 
 export const ChangeRoleSchema = z.object({
   organizationId: z.uuid({ error: 'Empresa inválida' }),

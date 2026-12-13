@@ -5,6 +5,7 @@ import { TooltipProvider } from '@/shared/components/ui/tooltip'
 import { AppNavbar } from '@/shared/components/navigation/AppNavbar'
 import { AppSidebar } from '@/shared/components/navigation/AppSidebar'
 import { navigationConfig } from '@/config/navigation'
+import { useResolved } from '@/hooks/use-resolved'
 import { useSidebarState } from '@/hooks/use-sidebar-state'
 import { useTheme } from '@/hooks/use-theme'
 import { filterByPermissions, withBasePath } from '@/lib/navigation-utils'
@@ -40,12 +41,19 @@ interface DashboardShellProps {
   permissions: Permission[]
   children: ReactNode
   currentUser: CurrentUser
-  lowStockCount: number
-  notifications: AppNotification[]
+  /**
+   * Lo que el servidor calcula "después" (stock bajo y avisos de la campana): llega por streaming y no retrasa el primer
+   * pintado del menú ni de la página. Hasta que llega, el menú se ve sin insignia y la campana sin avisos.
+   */
+  deferred: Promise<ShellDeferred>
   subscriptionAlerts: SubscriptionAlert[]
 }
 
-export function DashboardShell({ slug, organizations, canCreateOrganization, permissions, children, currentUser, lowStockCount, notifications, subscriptionAlerts }: DashboardShellProps) {
+export type ShellDeferred = { lowStockCount: number; notifications: AppNotification[] }
+const NO_DEFERRED: ShellDeferred = { lowStockCount: 0, notifications: [] }
+
+export function DashboardShell({ slug, organizations, canCreateOrganization, permissions, children, currentUser, deferred, subscriptionAlerts }: DashboardShellProps) {
+  const { lowStockCount, notifications } = useResolved(deferred, NO_DEFERRED)
   const basePath = `/dashboard/${slug}`
   const { theme, toggleTheme } = useTheme()
   const pathname = usePathname()

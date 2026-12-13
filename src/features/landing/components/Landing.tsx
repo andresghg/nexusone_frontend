@@ -5,6 +5,7 @@ import { HOW_IT_STARTS, MODULE_TOURS, SECTION_LINKS } from '../data/landingConte
 import { BusinessAdapter } from './BusinessAdapter'
 import { Faq } from './Faq'
 import { MobileMenu } from './MobileMenu'
+import { GuestOnly, PRIMARY_GUEST, PRIMARY_SIGNED_IN, PrimaryLink } from './SessionAware'
 import { ModuleMock } from './ModuleMocks'
 import { ThemeSwitcher } from './ThemeSwitcher'
 
@@ -15,13 +16,14 @@ const STEPS = [
 ] as const
 
 type Props = {
-  signedIn: boolean
+  /** Si se omite, la página es estática y la sesión se detecta en el navegador. */
+  signedIn?: boolean
   /** Correo para pedir un módulo a medida; vacío = lleva a crear cuenta. */
   contactEmail?: string
 }
 
 export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
-  const primary = signedIn ? { href: '/dashboard', label: 'Ir a mi panel' } : { href: '/auth/registrar', label: 'Crear mi cuenta' }
+  const primary = signedIn ? PRIMARY_SIGNED_IN : PRIMARY_GUEST
   const requestHref = contactEmail
     ? `mailto:${contactEmail}?subject=${encodeURIComponent('Quiero un módulo a medida')}`
     : primary.href
@@ -35,16 +37,16 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
         <ThemeSwitcher />
         {/* En el celular, un menú que se despliega; desde md, los botones a la vista */}
         <nav aria-label="Principal" className="hidden items-center gap-2 md:flex">
-          {!signedIn && (
+          <GuestOnly signedIn={signedIn}>
             <Button asChild variant="ghost">
               <AppLink href="/auth/login">Iniciar sesión</AppLink>
             </Button>
-          )}
+          </GuestOnly>
           <Button asChild>
-            <AppLink href={primary.href}>{primary.label}</AppLink>
+            <PrimaryLink signedIn={signedIn} />
           </Button>
         </nav>
-        <MobileMenu signedIn={signedIn} primary={primary} />
+        <MobileMenu signedIn={signedIn} />
       </header>
 
       <main id="main-content">
@@ -57,7 +59,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <Button asChild size="lg">
-                <AppLink href={primary.href}>{primary.label}</AppLink>
+                <PrimaryLink signedIn={signedIn} />
               </Button>
               <Button asChild size="lg" variant="outline">
                 <a href="#hoy">Ver qué incluye hoy</a>
@@ -162,7 +164,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
             </h2>
             <div className="flex flex-wrap gap-3">
               <Button asChild size="lg" variant="secondary">
-                <AppLink href={primary.href}>{primary.label}</AppLink>
+                <PrimaryLink signedIn={signedIn} />
               </Button>
               <Button asChild size="lg" variant="outline" className="border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background">
                 <a href={requestHref}>Cuéntanos qué necesita tu negocio</a>
@@ -182,7 +184,9 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
               {link.label}
             </a>
           ))}
-          {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
+          <GuestOnly signedIn={signedIn}>
+            <AppLink href="/auth/login">Iniciar sesión</AppLink>
+          </GuestOnly>
         </nav>
       </footer>
     </div>

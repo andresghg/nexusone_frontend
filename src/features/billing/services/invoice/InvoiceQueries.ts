@@ -20,7 +20,6 @@ import {
   invoices,
   organizations,
   products,
-  stockMovements,
 } from '@/db/schema'
 import { normalizeTaxId } from '@/features/customers/utils/taxId'
 import {
@@ -81,12 +80,8 @@ export class InvoiceQueries {
       conditions.push(or(ilike(products.name, like), ilike(products.sku, like), ilike(products.barcode, like))!)
     }
 
-    // Stock actual: suma de movimientos. Solo se usa si el producto lo controla.
-    const stock = sql<string>`coalesce((
-      select sum(${stockMovements.delta}) from ${stockMovements}
-      where ${stockMovements.organizationId} = ${products.organizationId}
-        and ${stockMovements.productId} = ${products.id}
-    ), 0)`
+    // Stock actual (columna mantenida por el trigger de db/sql/010). Solo se usa si el producto lo controla.
+    const stock = products.stockOnHand
 
     // Un código de barras o SKU escrito completo (lector de códigos) debe quedar primero.
     // Sin texto no hay nada que comparar (y Postgres rechaza ordenar por una constante).

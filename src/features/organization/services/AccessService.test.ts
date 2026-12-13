@@ -29,10 +29,40 @@ const permsOf = async (role: string, modules: ModuleRecord[]) => (await setup(ro
 const hasModule = (perms: string[], key: string) => perms.some((p) => p.startsWith(`${key}.`))
 
 describe('AccessService.resolve', () => {
-  it('sin membresía en esa empresa no hay acceso ni se consultan módulos', async () => {
-    const { repo, service } = setup(undefined, [mod('pos')])
+  it('sin membresía en esa empresa no hay acceso (los módulos se piden en paralelo pero nunca se devuelven)', async () => {
+    const { service } = setup(undefined, [mod('pos')])
     expect(await service.resolve('u1', ORG_ID)).toBeNull()
-    expect(repo.findModules).not.toHaveBeenCalled()
+    expect(await service.authorize('u1', ORG_ID, 'pos.inventario.read')).toBeNull()
+  })
+
+  it('devuelve también los módulos guardados, para los avisos de suscripción', async () => {
+    const modules = [mod('pos', days(10))]
+    const { service } = setup('owner', modules)
+    expect((await service.resolve('u1', ORG_ID))?.modules).toEqual(modules)
+  })
+
+  it('pide membresía y módulos a la vez, no uno detrás del otro', async () => {
+    const order: string[] = []
+    const repo = {
+      findAllByUserId: vi.fn(),
+      findByUserAndId: vi.fn(async () => {
+        order.push('membership:start')
+        await Promise.resolve()
+        order.push('membership:end')
+        return { id: ORG_ID, role: 'owner' } as OrganizationWithRole
+      }),
+      findByUserAndSlug: vi.fn(),
+      slugExists: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      findModules: vi.fn(async () => {
+        order.push('modules:start')
+        return [] as ModuleRecord[]
+      }),
+    } satisfies IOrganizationRepository
+
+    await new AccessService(repo, () => NOW).resolve('u1', ORG_ID)
+    expect(order.indexOf('modules:start')).toBeLessThan(order.indexOf('membership:end'))
   })
 
   it('combina el rol con los módulos de ESA empresa', async () => {

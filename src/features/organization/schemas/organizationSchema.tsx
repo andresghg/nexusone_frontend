@@ -1,4 +1,4 @@
-import z from 'zod'
+import * as z from 'zod'
 import { isValidRut } from '../utils/rut'
 
 const text = (max: number) =>

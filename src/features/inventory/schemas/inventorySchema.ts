@@ -1,4 +1,4 @@
-import z from 'zod'
+import * as z from 'zod'
 
 export const PRODUCT_UNITS = ['un', 'kg', 'g', 'lt', 'ml', 'm', 'caja', 'pack'] as const
 export const MOVEMENT_TYPES = ['in', 'out', 'adjustment'] as const

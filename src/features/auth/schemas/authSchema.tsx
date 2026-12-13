@@ -1,4 +1,4 @@
-import z from "zod";
+import * as z from 'zod'
 
 export const BaseAuthSchema = z.object({
   name: z.string().trim().min(1, {error : 'El nombre no puede ir vacio'}),

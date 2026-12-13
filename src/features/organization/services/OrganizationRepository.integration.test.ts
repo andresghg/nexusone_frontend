@@ -19,6 +19,7 @@ const pgliteName = '@electric-sql/pglite'
 const pgliteModule = (await import(/* @vite-ignore */ pgliteName).catch(() => null)) as { PGlite: new () => Pg } | null
 const hasPglite = pgliteModule !== null
 
+import { relations } from '@/db/relations'
 import { organizationRepository } from './OrganizationRepository'
 
 const sqlFile = hasPglite
@@ -41,6 +42,8 @@ describe.skipIf(!hasPglite)('OrganizationRepository.findModules contra Postgres 
       create table public.organizations (id uuid primary key default gen_random_uuid(), name text not null, slug text not null unique, owner_user_id uuid,
         legal_name text, tax_id text, business_activity text, address text, commune text, region text, phone text, contact_email text,
         created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+      create table public.organization_members (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
+        user_id uuid not null, role text not null default 'member', created_at timestamptz not null default now(), unique (organization_id, user_id));
       create table public.organization_modules (id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id) on delete cascade,
         module_key text not null, enabled boolean not null default true, settings jsonb not null default '{}'::jsonb,
         created_at timestamptz not null default now());
@@ -56,7 +59,7 @@ describe.skipIf(!hasPglite)('OrganizationRepository.findModules contra Postgres 
         foreign key (organization_id, product_id) references public.products(organization_id, id),
         check (((type = 'in' and delta > 0) or (type = 'out' and delta < 0) or (type = 'adjustment' and delta <> 0))));`)
     await client.exec(sqlFile)
-    holder.db = drizzle({ client: client as never })
+    holder.db = drizzle({ client: client as never, relations })
   })
 
   it('devuelve cada módulo con si está activo y hasta cuándo está pagado', async () => {
@@ -111,5 +114,51 @@ describe.skipIf(!hasPglite)('OrganizationRepository.findModules contra Postgres 
     expect(perms).toContain('pos.facturacion.read')
     expect(perms).not.toContain('pos.facturacion.create')
     expect(perms).toContain('finanzas.reportes.read')
+  })
+})
+
+describe.skipIf(!hasPglite)('OrganizationRepository · empresas del usuario contra Postgres real', () => {
+  const U1 = '11111111-1111-1111-1111-111111111111'
+  const U2 = '22222222-2222-2222-2222-222222222222'
+  const slugOf = (org: string) => q<{ slug: string }>(`select slug from organizations where id = $1`, [org]).then((r) => r[0].slug)
+  const join = (org: string, user: string, role: string, at = '2026-01-01T00:00:00Z') =>
+    q(`insert into organization_members(organization_id, user_id, role, created_at) values ($1,$2,$3,$4)`, [org, user, role, at])
+
+  it('findByUserAndSlug devuelve la empresa y el rol del usuario en una sola consulta', async () => {
+    const org = await newOrg()
+    await join(org, U1, 'admin')
+    const found = await organizationRepository.findByUserAndSlug(U1, await slugOf(org))
+    expect(found).toMatchObject({ id: org, role: 'admin' })
+    expect(found).not.toHaveProperty('createdAt')
+    expect(found).not.toHaveProperty('ownerUserId')
+  })
+
+  it('findByUserAndSlug: quien no es miembro, o un slug inexistente, no ve nada', async () => {
+    const org = await newOrg()
+    await join(org, U1, 'owner')
+    expect(await organizationRepository.findByUserAndSlug(U2, await slugOf(org))).toBeUndefined()
+    expect(await organizationRepository.findByUserAndSlug(U1, 'no-existe')).toBeUndefined()
+  })
+
+  it('findByUserAndSlug: con varias empresas devuelve la del slug pedido, con el rol de ESA empresa', async () => {
+    const a = await newOrg()
+    const b = await newOrg()
+    await join(a, U2, 'owner')
+    await join(b, U2, 'viewer')
+    expect(await organizationRepository.findByUserAndSlug(U2, await slugOf(a))).toMatchObject({ id: a, role: 'owner' })
+    expect(await organizationRepository.findByUserAndSlug(U2, await slugOf(b))).toMatchObject({ id: b, role: 'viewer' })
+  })
+
+  it('findAllByUserId lista solo las del usuario, de la más antigua a la más nueva', async () => {
+    const u = '33333333-3333-3333-3333-333333333333'
+    const [first, second] = [await newOrg(), await newOrg()]
+    await join(second, u, 'member', '2026-03-01T00:00:00Z')
+    await join(first, u, 'owner', '2026-02-01T00:00:00Z')
+    expect((await organizationRepository.findAllByUserId(u)).map((o) => o.id)).toEqual([first, second])
+  })
+
+  it('la migración 009 crea los índices esperados', async () => {
+    const rows = await q<{ indexname: string }>(`select indexname from pg_indexes where indexname in ('organization_members_user_idx','organization_modules_org_module_idx','invoices_org_due_idx')`)
+    expect(rows.map((r) => r.indexname).sort()).toEqual(['invoices_org_due_idx', 'organization_members_user_idx', 'organization_modules_org_module_idx'])
   })
 })

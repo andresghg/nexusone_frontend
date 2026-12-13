@@ -5,6 +5,8 @@ export async function proxy(request: NextRequest) {
   return updateSession(request)
 }
 
+// Solo las rutas que usan sesión. La landing (/) y la API de pagos quedan fuera:
+// así la landing puede ser estática y el aviso firmado del proveedor no pasa por Auth.
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)'],
+  matcher: ['/dashboard/:path*', '/nueva-empresa/:path*', '/auth/:path*', '/invitacion/:path*', '/pago/:path*'],
 }

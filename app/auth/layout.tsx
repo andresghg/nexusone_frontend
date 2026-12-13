@@ -1,6 +1,7 @@
 import { Zap } from 'lucide-react'
 import { Card } from '@/shared/components/ui/card'
 import { AuthNav } from '@/features/auth/components/AuthNav'
+import { AppToaster } from '@/shared/components/AppToaster'
 
 /**
  * Login — fuera del shell del dashboard (sin sidebar/navbar), pero con la
@@ -27,6 +28,7 @@ export default function LoginPage({ children }: { children: React.ReactNode }) {
       </Card>
 
       <AuthNav />
+      <AppToaster />
     </div>
   )
 }

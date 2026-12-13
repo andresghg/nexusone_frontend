@@ -57,9 +57,10 @@ describe('ReportsView · estructura', () => {
     ['productos', 'Más vendidos por importe'],
     ['cobros', 'Por forma de pago'],
     ['cobrar', 'Antigüedad de la deuda'],
-  ] as const)('en la pestaña %s muestra solo su contenido', (name, heading) => {
+  ] as const)('en la pestaña %s muestra solo su contenido', async (name, heading) => {
     setup({ query: { tab: name } })
-    expect(screen.getByText(heading)).toBeTruthy()
+    // La pestaña Ventas carga su gráfico aparte (next/dynamic): el contenido llega un instante después
+    expect(await screen.findByText(heading)).toBeTruthy()
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
     expect(tab({ cobrar: 'Por cobrar', ventas: 'Ventas', productos: 'Productos', cobros: 'Cobros' }[name]).getAttribute('aria-selected')).toBe('true')
   })

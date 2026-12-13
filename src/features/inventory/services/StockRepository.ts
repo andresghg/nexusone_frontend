@@ -1,5 +1,5 @@
 import 'server-only'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { products, profiles, stockMovements } from '@/db/schema'
 import {
@@ -45,19 +45,14 @@ class StockRepository implements IStockRepository {
     return db.transaction(async (tx): Promise<RecordResult> => {
       // FOR UPDATE: nadie más puede mover este producto hasta que termine la transacción
       const [product] = await tx
-        .select({ trackStock: products.trackStock, active: products.active })
+        .select({ trackStock: products.trackStock, active: products.active, stockOnHand: products.stockOnHand })
         .from(products)
         .where(and(eq(products.organizationId, organizationId), eq(products.id, productId)))
         .for('update')
       if (!product) return { status: 'not_found' }
 
-      const [{ total }] = await tx
-        .select({ total: sql<string>`coalesce(sum(${stockMovements.delta}), 0)` })
-        .from(stockMovements)
-        .where(and(
-          eq(stockMovements.organizationId, organizationId),
-          eq(stockMovements.productId, productId),
-        ))
+      // Saldo de la fila bloqueada (stock_on_hand), no la suma de todo el historial
+      const total = product.stockOnHand
 
       const plan = decide({
         stock: Number(total),

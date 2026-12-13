@@ -48,6 +48,8 @@ export const products = pgTable(
     // Impuesto propio del producto, en %. Null = la tasa de la empresa; 0 = exento.
     taxRate: numeric("tax_rate", { precision: 5, scale: 2 }),
     minStock: numeric("min_stock", { precision: 14, scale: 3 }).notNull().default("0"),
+    // Saldo actual = suma de stock_movements. Lo mantiene el trigger de db/sql/010: la aplicación NUNCA lo escribe.
+    stockOnHand: numeric("stock_on_hand", { precision: 14, scale: 3 }).notNull().default("0"),
     trackStock: boolean("track_stock").notNull().default(true),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

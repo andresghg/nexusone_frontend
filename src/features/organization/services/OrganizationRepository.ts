@@ -107,18 +107,16 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
   )
   }
 
+  // Una sola consulta: la membresía del usuario cuya empresa tiene ese slug (antes eran dos en cadena).
   async findByUserAndSlug(userId: string, slug: string) {
-    const org = await db.query.organizations.findFirst({
-      where: { slug },
-      columns: { createdAt: false, updatedAt: false, ownerUserId: false },
-    })
-    if (!org) return undefined
-
     const membership = await db.query.organizationMembers.findFirst({
-      where: { organizationId: org.id, userId },
-      columns: { role: true },
+      where: { userId, organization: { slug } },
+      with: {
+        organization: { columns: { createdAt: false, updatedAt: false, ownerUserId: false } },
+      },
     })
-    return membership ? { ...org, role: membership.role } : undefined
+    if (!membership?.organization) return undefined
+    return { ...membership.organization, role: membership.role }
   }
 }
 

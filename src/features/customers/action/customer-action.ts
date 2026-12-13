@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import z from 'zod'
+import * as z from 'zod'
 import { getAuthUserId } from '@/lib/supabase/get-user-id'
 import {
   CreateCustomerSchema,

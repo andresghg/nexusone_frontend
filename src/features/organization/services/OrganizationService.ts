@@ -18,21 +18,25 @@ const toData = (d: OrganizationInput) => ({
 
 export type CreationStatus = { allowed: true } | { allowed: false; reason: string }
 
+/** Regla de creación a partir de las empresas del usuario (sin consultar): así el layout reutiliza la lista que ya tiene. */
+export function creationStatusFrom(mine: { role: string }[]): CreationStatus {
+  const owned = mine.filter((o) => o.role === 'owner').length
+
+  if (mine.length > 0 && owned === 0) {
+    return { allowed: false, reason: 'Solo un propietario puede crear más empresas' }
+  }
+  if (owned >= MAX_OWNED_ORGANIZATIONS) {
+    return { allowed: false, reason: `Alcanzaste el máximo de ${MAX_OWNED_ORGANIZATIONS} empresas` }
+  }
+  return { allowed: true }
+}
+
 export class OrganizationService {
   constructor(private repo: IOrganizationRepository) {}
 
   // Primera empresa: cualquiera. Adicionales: solo quien ya es propietario, hasta el tope.
   async getCreationStatus(userId: string): Promise<CreationStatus> {
-    const mine = await this.repo.findAllByUserId(userId)
-    const owned = mine.filter((o) => o.role === 'owner').length
-
-    if (mine.length > 0 && owned === 0) {
-      return { allowed: false, reason: 'Solo un propietario puede crear más empresas' }
-    }
-    if (owned >= MAX_OWNED_ORGANIZATIONS) {
-      return { allowed: false, reason: `Alcanzaste el máximo de ${MAX_OWNED_ORGANIZATIONS} empresas` }
-    }
-    return { allowed: true }
+    return creationStatusFrom(await this.repo.findAllByUserId(userId))
   }
 
   async create(userId: string, input: OrganizationInput) {

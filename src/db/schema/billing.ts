@@ -159,6 +159,10 @@ export const invoices = pgTable(
       .where(sql`${t.idempotencyKey} is not null`),
     index("invoices_org_created_idx").on(t.organizationId, t.createdAt.desc()),
     index("invoices_org_status_idx").on(t.organizationId, t.status),
+    // db/sql/009: parcial, solo emitidas con saldo pendiente y vencimiento (campana y cuentas por cobrar)
+    index("invoices_org_due_idx")
+      .on(t.organizationId, t.dueDate)
+      .where(sql`${t.status} = 'issued' and ${t.documentType} <> 'credit_note' and ${t.paymentStatus} in ('unpaid', 'partial') and ${t.dueDate} is not null`),
     index("invoices_org_customer_idx").on(t.organizationId, t.customerId),
   ],
 );

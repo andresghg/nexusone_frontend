@@ -1,4 +1,4 @@
-import z from 'zod'
+import * as z from 'zod'
 import { DISCOUNT_TYPES, DOCUMENT_TYPES, MAX_INVOICE_LINES, PAYMENT_METHODS } from '../types/billing'
 import { isValidDate } from '../utils/dates'
 

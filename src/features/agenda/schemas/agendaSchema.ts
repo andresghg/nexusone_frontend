@@ -1,4 +1,4 @@
-import z from 'zod'
+import * as z from 'zod'
 import { isValidDate } from '@/features/billing/utils/dates'
 import { MAX_DURATION_MINUTES, MAX_NOTES, MAX_RESOURCE_NAME, MAX_TITLE, MIN_DURATION_MINUTES, RESOURCE_COLORS } from '../constants'
 import { APPOINTMENT_STATUSES } from '../types/agenda'

@@ -2,6 +2,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { extractOrganizationSlug } from '@/features/organization/pickOrganization'
+import { decideActivity } from './activity'
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request })
@@ -27,26 +28,23 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  const INACTIVITY_MS = 30 * 60 * 1000 // 30 minuto
   const ACTIVITY_COOKIE = 'last-activity'
 
-  let {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // `getClaims` valida el JWT sin viaje a Supabase Auth (y renueva el token si venció).
+  const { data: claimsData } = await supabase.auth.getClaims()
+  let user = claimsData?.claims?.sub ? { id: claimsData.claims.sub } : null
 
   const { pathname } = request.nextUrl
 
   if (user) {
-    const last = Number(
-      request.cookies.get(ACTIVITY_COOKIE)?.value
-    )
+    const decision = decideActivity(Number(request.cookies.get(ACTIVITY_COOKIE)?.value), Date.now())
 
-    if (last && Date.now() - last > INACTIVITY_MS) {
+    if (decision === 'expired') {
       await supabase.auth.signOut({ scope: 'local' })
 
       response.cookies.delete(ACTIVITY_COOKIE)
       user = null
-    } else {
+    } else if (decision === 'refresh') {
       response.cookies.set(
         ACTIVITY_COOKIE,
         String(Date.now()),

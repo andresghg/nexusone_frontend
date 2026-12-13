@@ -1,5 +1,7 @@
 'use client'
 
+import dynamic from 'next/dynamic'
+import { Skeleton } from '@/shared/components/ui/skeleton'
 import { useState, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Alert, AlertDescription } from '@/shared/components/ui/alert'
@@ -26,7 +28,11 @@ import { ExportMenu } from './ExportMenu'
 import { PaymentsTab } from './PaymentsTab'
 import { ProductsTab } from './ProductsTab'
 import { ReceivablesTab } from './ReceivablesTab'
-import { SalesTab } from './SalesTab'
+
+// recharts pesa ~100 KB gzip y solo lo usa la pestaña Ventas: se descarga aparte y solo cuando esa pestaña se muestra.
+const SalesTab = dynamic(() => import('./SalesTab').then((m) => m.SalesTab), {
+  loading: () => <Skeleton className="h-72 w-full" aria-label="Cargando gráfico" />,
+})
 
 type Props = {
   query: ReportsQuery
