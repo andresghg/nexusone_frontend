@@ -53,3 +53,11 @@ export const FAQ = [
     a: 'Algo que el sistema todavía no tiene, como las órdenes de trabajo de un taller. Lo conversamos, se desarrolla y aparece en tu menú junto a los demás.',
   },
 ] as const
+
+/** Las secciones de la página, para el menú del celular y el pie. */
+export const SECTION_LINKS = [
+  { href: '#hoy', label: 'Qué incluye' },
+  { href: '#como-funciona', label: 'Cómo empezar' },
+  { href: '#a-medida', label: 'A medida' },
+  { href: '#preguntas', label: 'Preguntas' },
+] as const

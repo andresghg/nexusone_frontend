@@ -6,7 +6,6 @@ import { installMatchMedia } from '@/hooks/hooks.test-util'
 import { ThemeSwitcher } from './ThemeSwitcher'
 
 const DARK = '(prefers-color-scheme: dark)'
-const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -15,32 +14,19 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ThemeSwitcher', () => {
-  it('sin elección previa queda en "Auto" y sigue al sistema', () => {
+  it('sin elección previa sigue al sistema: sistema oscuro ofrece pasar a claro', () => {
     installMatchMedia({ [DARK]: true })
     render(<ThemeSwitcher />)
-    expect(radio('Auto').checked).toBe(true)
+    expect(screen.getByRole('button', { name: 'Cambiar a modo claro' })).toBeTruthy()
     expect(document.documentElement.classList.contains('dark')).toBe(true)
   })
 
-  it('elegir "Claro" u "Oscuro" manda sobre el sistema y se guarda', async () => {
-    installMatchMedia({ [DARK]: true })
+  it('al hacer clic cambia el tema y guarda la elección', async () => {
+    installMatchMedia({ [DARK]: false })
     render(<ThemeSwitcher />)
-    await userEvent.click(radio('Claro'))
-    expect(radio('Claro').checked).toBe(true)
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
-    expect(window.localStorage.getItem('nexus.theme')).toBe('light')
-    await userEvent.click(radio('Oscuro'))
+    await userEvent.click(screen.getByRole('button', { name: 'Cambiar a modo oscuro' }))
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(window.localStorage.getItem('nexus.theme')).toBe('dark')
-  })
-
-  it('volver a "Auto" otra vez sigue al sistema', async () => {
-    installMatchMedia({ [DARK]: false })
-    window.localStorage.setItem('nexus.theme', 'dark')
-    render(<ThemeSwitcher />)
-    expect(radio('Oscuro').checked).toBe(true)
-    await userEvent.click(radio('Auto'))
-    expect(radio('Auto').checked).toBe(true)
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Cambiar a modo claro' })).toBeTruthy()
   })
 })

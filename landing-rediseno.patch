@@ -20,7 +20,7 @@ index 0000000..66afb03
 +  )
 +}
 diff --git a/src/features/landing/components/Landing.test.tsx b/src/features/landing/components/Landing.test.tsx
-index 1044194..ef6de2b 100644
+index 1044194..28bfe6e 100644
 --- a/src/features/landing/components/Landing.test.tsx
 +++ b/src/features/landing/components/Landing.test.tsx
 @@ -1,9 +1,15 @@
@@ -59,7 +59,7 @@ index 1044194..ef6de2b 100644
    })
  
    it('no menciona como disponible nada de lo que figura "Pronto"', () => {
-@@ -81,6 +88,50 @@ describe('Landing · contenido honesto', () => {
+@@ -81,6 +88,54 @@ describe('Landing · contenido honesto', () => {
    })
  })
  
@@ -100,10 +100,14 @@ index 1044194..ef6de2b 100644
 +    }
 +  })
 +
-+  it('ofrece elegir el tema: Auto, Claro u Oscuro', () => {
++  it('en el celular hay un menú que se despliega (hamburguesa)', () => {
 +    render(<Landing signedIn={false} />)
-+    const group = screen.getByRole('group', { name: 'Tema de la página' })
-+    expect(within(group).getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['Auto', 'Claro', 'Oscuro'])
++    expect(screen.getByRole('button', { name: 'Abrir menú' })).toBeTruthy()
++  })
++
++  it('ofrece cambiar el tema con un solo botón, como el panel', () => {
++    render(<Landing signedIn={false} />)
++    expect(screen.getByRole('button', { name: 'Cambiar a modo oscuro' })).toBeTruthy()
 +  })
 +})
 +
@@ -111,14 +115,14 @@ index 1044194..ef6de2b 100644
    it('sin sesión: crear cuenta, iniciar sesión, y nunca "Ir a mi panel"', () => {
      render(<Landing signedIn={false} />)
 diff --git a/src/features/landing/components/Landing.tsx b/src/features/landing/components/Landing.tsx
-index 4536140..54c0153 100644
+index 4536140..45f3e47 100644
 --- a/src/features/landing/components/Landing.tsx
 +++ b/src/features/landing/components/Landing.tsx
-@@ -1,15 +1,11 @@
+@@ -1,15 +1,12 @@
  import { SITE } from '@/config/site'
  import { AppLink } from '@/lib/router-adapter'
  import { Button } from '@/shared/components/ui/button'
-+import { HOW_IT_STARTS, MODULE_TOURS } from '../data/landingContent'
++import { HOW_IT_STARTS, MODULE_TOURS, SECTION_LINKS } from '../data/landingContent'
  import { BusinessAdapter } from './BusinessAdapter'
 -
 -const AVAILABLE_NOW = [
@@ -129,29 +133,38 @@ index 4536140..54c0153 100644
 -  { name: 'Reportes', text: 'Ventas, productos más vendidos, cobros por forma de pago y cuentas por cobrar, con descarga en PDF y Excel.' },
 -] as const
 +import { Faq } from './Faq'
++import { MobileMenu } from './MobileMenu'
 +import { ModuleMock } from './ModuleMocks'
 +import { ThemeSwitcher } from './ThemeSwitcher'
  
  const STEPS = [
    'Nos cuentas cómo trabaja tu negocio.',
-@@ -35,6 +31,8 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
-         <AppLink href="/" className="text-lg font-semibold tracking-tight">
+@@ -31,11 +28,13 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+ 
+   return (
+     <div className="min-h-screen bg-background text-foreground">
+-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 md:px-6">
+-        <AppLink href="/" className="text-lg font-semibold tracking-tight">
++      <header className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-4 md:px-6">
++        <AppLink href="/" className="mr-auto text-lg font-semibold tracking-tight">
            {SITE.name}
          </AppLink>
-+        <div className="flex flex-wrap items-center justify-end gap-2">
+-        <nav aria-label="Principal" className="flex items-center gap-2">
 +        <ThemeSwitcher />
-         <nav aria-label="Principal" className="flex items-center gap-2">
++        {/* En el celular, un menú que se despliega; desde md, los botones a la vista */}
++        <nav aria-label="Principal" className="hidden items-center gap-2 md:flex">
            {!signedIn && (
              <Button asChild variant="ghost">
-@@ -45,6 +43,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+               <AppLink href="/auth/login">Iniciar sesión</AppLink>
+@@ -45,6 +44,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
              <AppLink href={primary.href}>{primary.label}</AppLink>
            </Button>
          </nav>
-+        </div>
++        <MobileMenu signedIn={signedIn} primary={primary} />
        </header>
  
        <main id="main-content">
-@@ -68,40 +67,74 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+@@ -68,40 +68,74 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
          </section>
  
          <section id="hoy" aria-labelledby="hoy-titulo" className="border-t bg-muted/30">
@@ -241,7 +254,7 @@ index 4536140..54c0153 100644
                    <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FFC83D] text-sm font-semibold text-[#1a1a1a]">
                      {index + 1}
                    </span>
-@@ -112,6 +145,15 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+@@ -112,6 +146,15 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
            </div>
          </section>
  
@@ -257,21 +270,128 @@ index 4536140..54c0153 100644
          <section aria-labelledby="cierre-titulo" className="border-t bg-foreground text-background">
            <div className="mx-auto flex max-w-6xl flex-col items-start gap-5 px-4 py-14 md:px-6">
              <h2 id="cierre-titulo" className="max-w-xl text-2xl font-semibold tracking-tight sm:text-3xl">
-@@ -133,7 +175,13 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
+@@ -133,7 +176,14 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
          <p>
            {SITE.name} · {SITE.tagline}
          </p>
 -        {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
 +        <nav aria-label="Secciones" className="flex flex-wrap items-center gap-x-5 gap-y-1">
-+          <a href="#hoy">Qué incluye</a>
-+          <a href="#como-funciona">Cómo empezar</a>
-+          <a href="#a-medida">A medida</a>
-+          <a href="#preguntas">Preguntas</a>
++          {SECTION_LINKS.map((link) => (
++            <a key={link.href} href={link.href}>
++              {link.label}
++            </a>
++          ))}
 +          {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
 +        </nav>
        </footer>
      </div>
    )
+diff --git a/src/features/landing/components/MobileMenu.test.tsx b/src/features/landing/components/MobileMenu.test.tsx
+new file mode 100644
+index 0000000..76bab44
+--- /dev/null
++++ b/src/features/landing/components/MobileMenu.test.tsx
+@@ -0,0 +1,46 @@
++// @vitest-environment jsdom
++import { cleanup, render, screen, within } from '@testing-library/react'
++import userEvent from '@testing-library/user-event'
++import { afterEach, describe, expect, it } from 'vitest'
++import { MobileMenu } from './MobileMenu'
++
++afterEach(cleanup)
++const primary = { href: '/auth/registrar', label: 'Crear mi cuenta' }
++const open = () => userEvent.click(screen.getByRole('button', { name: 'Abrir menú' }))
++
++describe('MobileMenu', () => {
++  it('cerrado, solo muestra el botón de la hamburguesa', () => {
++    render(<MobileMenu signedIn={false} primary={primary} />)
++    expect(screen.getByRole('button', { name: 'Abrir menú' })).toBeTruthy()
++    expect(screen.queryByRole('dialog')).toBeNull()
++  })
++
++  it('al abrir ofrece las secciones, iniciar sesión y crear cuenta', async () => {
++    render(<MobileMenu signedIn={false} primary={primary} />)
++    await open()
++    const dialog = screen.getByRole('dialog', { name: 'Menú' })
++    const nav = within(dialog).getByRole('navigation', { name: 'Menú' })
++    expect(within(nav).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
++      ['Qué incluye', '#hoy'],
++      ['Cómo empezar', '#como-funciona'],
++      ['A medida', '#a-medida'],
++      ['Preguntas', '#preguntas'],
++    ])
++    expect(within(dialog).getByRole('link', { name: 'Iniciar sesión' }).getAttribute('href')).toBe('/auth/login')
++    expect(within(dialog).getByRole('link', { name: 'Crear mi cuenta' }).getAttribute('href')).toBe('/auth/registrar')
++  })
++
++  it('elegir una sección cierra el menú para ver la página', async () => {
++    render(<MobileMenu signedIn={false} primary={primary} />)
++    await open()
++    await userEvent.click(screen.getByRole('link', { name: 'Preguntas' }))
++    expect(screen.queryByRole('dialog')).toBeNull()
++  })
++
++  it('con sesión ofrece ir al panel y no iniciar sesión', async () => {
++    render(<MobileMenu signedIn primary={{ href: '/dashboard', label: 'Ir a mi panel' }} />)
++    await open()
++    expect(screen.getByRole('link', { name: 'Ir a mi panel' }).getAttribute('href')).toBe('/dashboard')
++    expect(screen.queryByRole('link', { name: 'Iniciar sesión' })).toBeNull()
++  })
++})
+diff --git a/src/features/landing/components/MobileMenu.tsx b/src/features/landing/components/MobileMenu.tsx
+new file mode 100644
+index 0000000..95f346b
+--- /dev/null
++++ b/src/features/landing/components/MobileMenu.tsx
+@@ -0,0 +1,48 @@
++'use client'
++
++import { Menu } from 'lucide-react'
++import { useState } from 'react'
++import { AppLink } from '@/lib/router-adapter'
++import { Button } from '@/shared/components/ui/button'
++import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/shared/components/ui/sheet'
++import { SECTION_LINKS } from '../data/landingContent'
++
++type Props = { signedIn: boolean; primary: { href: string; label: string } }
++
++/** El menú del celular (el mismo gesto que el del panel): secciones de la página y acceso a la cuenta. Desde md no se muestra. */
++export function MobileMenu({ signedIn, primary }: Props) {
++  const [open, setOpen] = useState(false)
++
++  return (
++    <Sheet open={open} onOpenChange={setOpen}>
++      <SheetTrigger asChild>
++        <Button variant="ghost" size="icon" aria-label="Abrir menú" className="size-11 md:hidden">
++          <Menu className="size-5" aria-hidden />
++        </Button>
++      </SheetTrigger>
++      <SheetContent side="right" className="w-[85vw] max-w-xs">
++        <SheetHeader>
++          <SheetTitle>Menú</SheetTitle>
++          <SheetDescription className="sr-only">Secciones de la página y acceso a tu cuenta.</SheetDescription>
++        </SheetHeader>
++        <nav aria-label="Menú" className="flex flex-col gap-1 px-4">
++          {SECTION_LINKS.map((link) => (
++            <a key={link.href} href={link.href} onClick={() => setOpen(false)} className="flex min-h-11 items-center rounded-md px-3 text-base hover:bg-muted">
++              {link.label}
++            </a>
++          ))}
++        </nav>
++        <div className="mt-auto flex flex-col gap-2 border-t p-4">
++          {!signedIn && (
++            <Button asChild variant="outline" size="lg">
++              <AppLink href="/auth/login">Iniciar sesión</AppLink>
++            </Button>
++          )}
++          <Button asChild size="lg">
++            <AppLink href={primary.href}>{primary.label}</AppLink>
++          </Button>
++        </div>
++      </SheetContent>
++    </Sheet>
++  )
++}
 diff --git a/src/features/landing/components/ModuleMocks.tsx b/src/features/landing/components/ModuleMocks.tsx
 new file mode 100644
 index 0000000..98523da
@@ -382,10 +502,10 @@ index 0000000..98523da
 +}
 diff --git a/src/features/landing/components/ThemeSwitcher.test.tsx b/src/features/landing/components/ThemeSwitcher.test.tsx
 new file mode 100644
-index 0000000..62d0172
+index 0000000..47a87c7
 --- /dev/null
 +++ b/src/features/landing/components/ThemeSwitcher.test.tsx
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,32 @@
 +// @vitest-environment jsdom
 +import { cleanup, render, screen } from '@testing-library/react'
 +import userEvent from '@testing-library/user-event'
@@ -394,7 +514,6 @@ index 0000000..62d0172
 +import { ThemeSwitcher } from './ThemeSwitcher'
 +
 +const DARK = '(prefers-color-scheme: dark)'
-+const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement
 +
 +beforeEach(() => {
 +  window.localStorage.clear()
@@ -403,93 +522,50 @@ index 0000000..62d0172
 +afterEach(cleanup)
 +
 +describe('ThemeSwitcher', () => {
-+  it('sin elección previa queda en "Auto" y sigue al sistema', () => {
++  it('sin elección previa sigue al sistema: sistema oscuro ofrece pasar a claro', () => {
 +    installMatchMedia({ [DARK]: true })
 +    render(<ThemeSwitcher />)
-+    expect(radio('Auto').checked).toBe(true)
++    expect(screen.getByRole('button', { name: 'Cambiar a modo claro' })).toBeTruthy()
 +    expect(document.documentElement.classList.contains('dark')).toBe(true)
 +  })
 +
-+  it('elegir "Claro" u "Oscuro" manda sobre el sistema y se guarda', async () => {
-+    installMatchMedia({ [DARK]: true })
++  it('al hacer clic cambia el tema y guarda la elección', async () => {
++    installMatchMedia({ [DARK]: false })
 +    render(<ThemeSwitcher />)
-+    await userEvent.click(radio('Claro'))
-+    expect(radio('Claro').checked).toBe(true)
-+    expect(document.documentElement.classList.contains('dark')).toBe(false)
-+    expect(window.localStorage.getItem('nexus.theme')).toBe('light')
-+    await userEvent.click(radio('Oscuro'))
++    await userEvent.click(screen.getByRole('button', { name: 'Cambiar a modo oscuro' }))
 +    expect(document.documentElement.classList.contains('dark')).toBe(true)
 +    expect(window.localStorage.getItem('nexus.theme')).toBe('dark')
-+  })
-+
-+  it('volver a "Auto" otra vez sigue al sistema', async () => {
-+    installMatchMedia({ [DARK]: false })
-+    window.localStorage.setItem('nexus.theme', 'dark')
-+    render(<ThemeSwitcher />)
-+    expect(radio('Oscuro').checked).toBe(true)
-+    await userEvent.click(radio('Auto'))
-+    expect(radio('Auto').checked).toBe(true)
-+    expect(document.documentElement.classList.contains('dark')).toBe(false)
++    expect(screen.getByRole('button', { name: 'Cambiar a modo claro' })).toBeTruthy()
 +  })
 +})
 diff --git a/src/features/landing/components/ThemeSwitcher.tsx b/src/features/landing/components/ThemeSwitcher.tsx
 new file mode 100644
-index 0000000..6d073ab
+index 0000000..60ed4f9
 --- /dev/null
 +++ b/src/features/landing/components/ThemeSwitcher.tsx
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,16 @@
 +'use client'
 +
-+import { useId } from 'react'
-+import { useTheme, type ThemePreference } from '@/hooks/use-theme'
-+import { cn } from '@/lib/utils'
++import { Moon, Sun } from 'lucide-react'
++import { useTheme } from '@/hooks/use-theme'
++import { Button } from '@/shared/components/ui/button'
 +
-+const OPTIONS: { value: ThemePreference; label: string }[] = [
-+  { value: 'system', label: 'Auto' },
-+  { value: 'light', label: 'Claro' },
-+  { value: 'dark', label: 'Oscuro' },
-+]
-+
-+/** Elegir el tema a mano o dejar que siga al sistema (igual que el panel). Radios reales, zonas táctiles de 44 px. */
++/** El mismo botón de tema del panel: sigue al sistema hasta que la persona elige, y entonces se guarda su elección. */
 +export function ThemeSwitcher() {
-+  const { preference, setPreference } = useTheme()
-+  const name = useId()
++  const { theme, toggleTheme } = useTheme()
 +
 +  return (
-+    <fieldset className="m-0 border-0 p-0">
-+      <legend className="sr-only">Tema de la página</legend>
-+      <div className="flex gap-0.5 rounded-lg border p-0.5">
-+        {OPTIONS.map((option) => (
-+          <label key={option.value} className="relative">
-+            <input
-+              type="radio"
-+              name={name}
-+              value={option.value}
-+              checked={preference === option.value}
-+              onChange={() => setPreference(option.value)}
-+              className="peer sr-only"
-+            />
-+            <span
-+              className={cn(
-+                'flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors',
-+                'hover:text-foreground peer-checked:bg-foreground peer-checked:text-background',
-+                'peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background',
-+              )}
-+            >
-+              {option.label}
-+            </span>
-+          </label>
-+        ))}
-+      </div>
-+    </fieldset>
++    <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} className="size-11">
++      {theme === 'dark' ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}
++    </Button>
 +  )
 +}
 diff --git a/src/features/landing/data/landingContent.ts b/src/features/landing/data/landingContent.ts
 new file mode 100644
-index 0000000..035394c
+index 0000000..56f11ab
 --- /dev/null
 +++ b/src/features/landing/data/landingContent.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,63 @@
 +import type { AvailableModule } from './businessProfiles'
 +
 +/**
@@ -545,55 +621,31 @@ index 0000000..035394c
 +    a: 'Algo que el sistema todavía no tiene, como las órdenes de trabajo de un taller. Lo conversamos, se desarrolla y aparece en tu menú junto a los demás.',
 +  },
 +] as const
-diff --git a/src/hooks/use-theme.test.ts b/src/hooks/use-theme.test.ts
-index 461cee1..fdf628b 100644
---- a/src/hooks/use-theme.test.ts
-+++ b/src/hooks/use-theme.test.ts
-@@ -65,3 +65,23 @@ describe('useTheme', () => {
-     expect(result.current.theme).toBe('dark')
-   })
- })
 +
-+describe('useTheme · preferencia (Auto / Claro / Oscuro)', () => {
-+  it('sin elección es "system"; con una elección guardada, esa', () => {
-+    installMatchMedia({ [DARK]: false })
-+    expect(renderHook(() => useTheme()).result.current.preference).toBe('system')
-+    cleanup()
-+    window.localStorage.setItem('nexus.theme', 'dark')
-+    expect(renderHook(() => useTheme()).result.current.preference).toBe('dark')
-+  })
-+
-+  it('setPreference("system") vuelve a seguir al sistema y el script del <head> lo entiende igual', () => {
-+    installMatchMedia({ [DARK]: true })
-+    window.localStorage.setItem('nexus.theme', 'light')
-+    const { result } = renderHook(() => useTheme())
-+    expect(result.current.theme).toBe('light')
-+    act(() => result.current.setPreference('system'))
-+    expect(result.current.theme).toBe('dark')
-+    expect(result.current.preference).toBe('system')
-+  })
-+})
-diff --git a/src/hooks/use-theme.ts b/src/hooks/use-theme.ts
-index 4bd4fe8..6e9ca2a 100644
---- a/src/hooks/use-theme.ts
-+++ b/src/hooks/use-theme.ts
-@@ -4,6 +4,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
- import { THEME_KEY } from '@/lib/theme-script'
- 
- type Theme = 'light' | 'dark'
-+export type ThemePreference = Theme | 'system'
- 
- /**
-  * Dark mode por clase (`document.documentElement.classList`).
-@@ -24,5 +25,10 @@ export function useTheme() {
- 
-   const toggleTheme = useCallback(() => setStored(theme === 'dark' ? 'light' : 'dark'), [theme, setStored])
- 
--  return { theme, toggleTheme }
-+  /** Lo que la persona eligió: 'system' mientras no haya elegido (o si volvió a "Auto"). */
-+  const preference: ThemePreference = stored === 'light' || stored === 'dark' ? stored : 'system'
-+  /** 'system' se guarda como texto: la regla de arriba y el script del <head> lo tratan como "sigue al sistema". */
-+  const setPreference = useCallback((next: ThemePreference) => setStored(next), [setStored])
-+
-+  return { theme, toggleTheme, preference, setPreference }
++/** Las secciones de la página, para el menú del celular y el pie. */
++export const SECTION_LINKS = [
++  { href: '#hoy', label: 'Qué incluye' },
++  { href: '#como-funciona', label: 'Cómo empezar' },
++  { href: '#a-medida', label: 'A medida' },
++  { href: '#preguntas', label: 'Preguntas' },
++] as const
+diff --git a/tailwind.config.cjs b/tailwind.config.cjs
+index 2600c1e..4ad692b 100644
+--- a/tailwind.config.cjs
++++ b/tailwind.config.cjs
+@@ -80,5 +80,13 @@ module.exports = {
+       },
+     },
+   },
+-  plugins: [require("tailwindcss-animate")],
++  plugins: [
++    require("tailwindcss-animate"),
++    // Los componentes de ui/ (shadcn) usan `outline-hidden`, que es de Tailwind 4 y en la 3 no existe: sin esta clase el
++    // navegador dibujaba su borde negro por defecto en buscadores, menús, selects y diálogos. Equivale a `outline-none` de la 3
++    // (transparente, no ausente, para que siga viéndose en el modo de alto contraste de Windows).
++    function ({ addUtilities }) {
++      addUtilities({ ".outline-hidden": { outline: "2px solid transparent", "outline-offset": "2px" } })
++    },
++  ],
  }
+\ No newline at end of file

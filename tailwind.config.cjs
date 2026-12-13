@@ -80,5 +80,13 @@ module.exports = {
       },
     },
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [
+    require("tailwindcss-animate"),
+    // Los componentes de ui/ (shadcn) usan `outline-hidden`, que es de Tailwind 4 y en la 3 no existe: sin esta clase el
+    // navegador dibujaba su borde negro por defecto en buscadores, menús, selects y diálogos. Equivale a `outline-none` de la 3
+    // (transparente, no ausente, para que siga viéndose en el modo de alto contraste de Windows).
+    function ({ addUtilities }) {
+      addUtilities({ ".outline-hidden": { outline: "2px solid transparent", "outline-offset": "2px" } })
+    },
+  ],
 }

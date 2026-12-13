@@ -1,9 +1,10 @@
 import { SITE } from '@/config/site'
 import { AppLink } from '@/lib/router-adapter'
 import { Button } from '@/shared/components/ui/button'
-import { HOW_IT_STARTS, MODULE_TOURS } from '../data/landingContent'
+import { HOW_IT_STARTS, MODULE_TOURS, SECTION_LINKS } from '../data/landingContent'
 import { BusinessAdapter } from './BusinessAdapter'
 import { Faq } from './Faq'
+import { MobileMenu } from './MobileMenu'
 import { ModuleMock } from './ModuleMocks'
 import { ThemeSwitcher } from './ThemeSwitcher'
 
@@ -27,13 +28,13 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 md:px-6">
-        <AppLink href="/" className="text-lg font-semibold tracking-tight">
+      <header className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-4 md:px-6">
+        <AppLink href="/" className="mr-auto text-lg font-semibold tracking-tight">
           {SITE.name}
         </AppLink>
-        <div className="flex flex-wrap items-center justify-end gap-2">
         <ThemeSwitcher />
-        <nav aria-label="Principal" className="flex items-center gap-2">
+        {/* En el celular, un menú que se despliega; desde md, los botones a la vista */}
+        <nav aria-label="Principal" className="hidden items-center gap-2 md:flex">
           {!signedIn && (
             <Button asChild variant="ghost">
               <AppLink href="/auth/login">Iniciar sesión</AppLink>
@@ -43,7 +44,7 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
             <AppLink href={primary.href}>{primary.label}</AppLink>
           </Button>
         </nav>
-        </div>
+        <MobileMenu signedIn={signedIn} primary={primary} />
       </header>
 
       <main id="main-content">
@@ -176,10 +177,11 @@ export function Landing({ signedIn, contactEmail = SITE.contactEmail }: Props) {
           {SITE.name} · {SITE.tagline}
         </p>
         <nav aria-label="Secciones" className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <a href="#hoy">Qué incluye</a>
-          <a href="#como-funciona">Cómo empezar</a>
-          <a href="#a-medida">A medida</a>
-          <a href="#preguntas">Preguntas</a>
+          {SECTION_LINKS.map((link) => (
+            <a key={link.href} href={link.href}>
+              {link.label}
+            </a>
+          ))}
           {!signedIn && <AppLink href="/auth/login">Iniciar sesión</AppLink>}
         </nav>
       </footer>

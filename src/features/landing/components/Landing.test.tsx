@@ -125,10 +125,14 @@ describe('Landing · secciones nuevas', () => {
     }
   })
 
-  it('ofrece elegir el tema: Auto, Claro u Oscuro', () => {
+  it('en el celular hay un menú que se despliega (hamburguesa)', () => {
     render(<Landing signedIn={false} />)
-    const group = screen.getByRole('group', { name: 'Tema de la página' })
-    expect(within(group).getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['Auto', 'Claro', 'Oscuro'])
+    expect(screen.getByRole('button', { name: 'Abrir menú' })).toBeTruthy()
+  })
+
+  it('ofrece cambiar el tema con un solo botón, como el panel', () => {
+    render(<Landing signedIn={false} />)
+    expect(screen.getByRole('button', { name: 'Cambiar a modo oscuro' })).toBeTruthy()
   })
 })
 
