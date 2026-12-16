@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import { agendaReport } from '../components/fixtures.test-util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DEFAULT_DISPLAY_FORMAT } from '@/features/billing/types/billing'
 import type { PaymentsReport, ReceivablesReport, ReportExport, SalesPoint, SalesReport, TopProductsReport } from '../types/report'
@@ -25,11 +26,13 @@ const sales = (over: Partial<SalesReport> = {}): SalesReport => ({
 })
 const salesReportFixture = () => sales()
 const topProducts = (): TopProductsReport => ({
-  range: { from: '2026-11-01', to: '2026-11-23' }, rank: 'revenue', display,
+  range: { from: '2026-11-01', to: '2026-11-23' }, previousRange: { from: '2026-10-09', to: '2026-10-31' }, rank: 'revenue', display,
+  summary: { products: 2, total: 6760, previousTotal: 5000 },
   products: [
-    { productId: 'p1', sku: 'COLA', description: 'Cola 1L', unit: 'un', quantity: 4, total: 4760, net: 4000 },
-    { productId: null, sku: null, description: '=HYPERLINK("http://malo.example","clic")', unit: 'un', quantity: 1.5, total: 2000, net: 1681 },
+    { productId: 'p1', sku: 'COLA', description: 'Cola 1L', unit: 'un', quantity: 4, total: 4760, net: 4000, share: 70.4, averagePrice: 1190, previousQuantity: 2, previousTotal: 2380 },
+    { productId: null, sku: null, description: '=HYPERLINK("http://malo.example","clic")', unit: 'un', quantity: 1.5, total: 2000, net: 1681, share: 29.6, averagePrice: 1333, previousQuantity: 0, previousTotal: 0 },
   ],
+  unsold: [{ productId: 'p9', sku: 'VINO', name: 'Vino reserva', unit: 'un', stock: 24, stockValue: 96000 }],
 })
 const receivables = (): ReceivablesReport => ({
   asOf: '2026-11-24', display, documents: 3, total: 4760, overdueDocuments: 2, overdue: 3570,
@@ -163,9 +166,35 @@ describe('buildReportWorkbook · productos', () => {
     const sheet = (await open({ tab: 'productos', report: topProducts() })).getWorksheet('Productos')!
     expect(String(rowsOf(sheet)[1][0])).toBe('Productos más vendidos (por importe)')
     const header = findRow(sheet, 'N°')!
-    expect(sheet.getRow(header.number + 1).values).toEqual([undefined, 1, 'Cola 1L', 'COLA', 'un', 4, 4760, 4000])
+    // N°, producto, SKU, unidad, cantidad, importe, neto, % de las ventas, precio medio, período anterior, variación
+    expect(sheet.getRow(header.number + 1).values).toEqual([undefined, 1, 'Cola 1L', 'COLA', 'un', 4, 4760, 4000, 0.704, 1190, 2380, 1])
     expect(sheet.getRow(header.number + 2).getCell(3).value).toBe('Concepto libre')
     expect(sheet.getRow(header.number + 2).getCell(5).value).toBe(1.5)
+  })
+
+  it('la variación es un porcentaje numérico, y "Nuevo" si antes no se vendía', async () => {
+    const sheet = (await open({ tab: 'productos', report: topProducts() })).getWorksheet('Productos')!
+    const header = findRow(sheet, 'N°')!
+    expect(sheet.getRow(header.number + 1).getCell(11).value).toBe(1) // 4.760 vs 2.380: +100 %
+    expect(sheet.getRow(header.number + 1).getCell(11).numFmt).toBe('+0%;-0%;0%')
+    expect(sheet.getRow(header.number + 2).getCell(11).value).toBe('Nuevo')
+  })
+
+  it('indica con qué período anterior se compara', async () => {
+    const sheet = (await open({ tab: 'productos', report: topProducts() })).getWorksheet('Productos')!
+    expect(Object.values(rowsOf(sheet)).flat().some((cell) => String(cell).includes('Comparado con 2026-10-09 al 2026-10-31'))).toBe(true)
+  })
+
+  it('los productos con stock y sin ventas van en su propia hoja', async () => {
+    const workbook = await open({ tab: 'productos', report: topProducts() })
+    const sheet = workbook.getWorksheet('Sin ventas')!
+    const header = findRow(sheet, 'Producto')!
+    expect(sheet.getRow(header.number + 1).values).toEqual([undefined, 'Vino reserva', 'VINO', 'un', 24, 96000])
+  })
+
+  it('sin productos sin ventas no se crea esa hoja', async () => {
+    const workbook = await open({ tab: 'productos', report: { ...topProducts(), unsold: [] } })
+    expect(workbook.getWorksheet('Sin ventas')).toBeUndefined()
   })
 
   it('un texto que parece fórmula se guarda como texto, no se ejecuta', async () => {
@@ -271,3 +300,72 @@ describe('buildReportWorkbook · zona horaria del servidor', () => {
     expect((findRow(debt, 'Ana Pérez')!.getCell(4).value as Date).toISOString().slice(0, 10)).toBe('2026-10-01')
   })
 })
+
+describe('buildReportWorkbook · agenda', () => {
+  const sheetOf = async (report = agendaReport()) => (await open({ tab: 'agenda', report })).getWorksheet('Agenda')!
+  const cellOf = (sheet: ExcelJS.Worksheet, label: string, column = 2) => sheet.getRow(findRow(sheet, label)!.number).getCell(column)
+
+  it('tiene la hoja de resumen y la de citas por día', async () => {
+    const workbook = await open({ tab: 'agenda', report: agendaReport() })
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(['Agenda', 'Por día'])
+    expect(workbook.title).toBe('Reporte de agenda')
+  })
+
+  it('resume las citas por estado, con la asistencia y la cancelación como porcentaje', async () => {
+    const sheet = await sheetOf()
+    expect(cellOf(sheet, 'Citas').value).toBe(11)
+    expect(cellOf(sheet, 'Atendidas').value).toBe(5)
+    expect(cellOf(sheet, 'No asistió').value).toBe(1)
+    expect(cellOf(sheet, 'Canceladas').value).toBe(2)
+    expect(cellOf(sheet, 'Pendientes (sin cerrar)').value).toBe(3)
+    expect(cellOf(sheet, 'Asistencia (atendidas sobre cerradas)').value).toBe(0.833)
+    expect(cellOf(sheet, 'Asistencia (atendidas sobre cerradas)').numFmt).toBe('0.0%')
+    expect(cellOf(sheet, 'Cancelación').value).toBe(0.182)
+    expect(cellOf(sheet, 'Tiempo agendado (sin canceladas)').value).toBe('6 h 30 min')
+    expect(cellOf(sheet, 'Tiempo atendido').value).toBe('4 h')
+  })
+
+  it('sin citas cerradas la asistencia lo dice en vez de mostrar un número', async () => {
+    const sheet = await sheetOf(agendaReport({ totals: { ...agendaReport().totals, attendanceRate: null } }))
+    expect(cellOf(sheet, 'Asistencia (atendidas sobre cerradas)').value).toBe('Sin citas cerradas')
+  })
+
+  it('lista a cada profesional con sus conteos, asistencia y tiempo', async () => {
+    const sheet = await sheetOf()
+    const header = findRow(sheet, 'Profesional')!
+    expect(sheet.getRow(header.number + 1).values).toEqual([undefined, 'Ana', 7, 4, 1, 1, 1, 0.8, '4 h 30 min'])
+    expect(sheet.getRow(header.number + 3).getCell(7).value).toBe('Sin cerradas')
+  })
+
+  it('un nombre que parece fórmula se guarda como texto, no se ejecuta', async () => {
+    const report = agendaReport({ resources: [{ ...agendaReport().resources[0], name: '=HYPERLINK("http://malo.example","clic")' }] })
+    const sheet = await sheetOf(report)
+    const cell = sheet.getRow(findRow(sheet, 'Profesional')!.number + 1).getCell(1)
+    expect(cell.type).toBe(ExcelJS.ValueType.String)
+  })
+
+  it('trae los siete días de la semana, con su nombre, y las horas con citas', async () => {
+    const sheet = await sheetOf()
+    const days = findRow(sheet, 'Día de la semana')!
+    expect(sheet.getRow(days.number + 1).values).toEqual([undefined, 'Lunes', 1])
+    expect(sheet.getRow(days.number + 5).values).toEqual([undefined, 'Viernes', 5])
+    expect(sheet.getRow(days.number + 7).values).toEqual([undefined, 'Domingo', 3])
+    const hours = findRow(sheet, 'Hora de inicio')!
+    expect(sheet.getRow(hours.number + 1).values).toEqual([undefined, '09:00', 3])
+    expect(sheet.getRow(hours.number + 3).values).toEqual([undefined, '15:00', 2])
+  })
+
+  it('la hoja por día incluye también los días sin citas', async () => {
+    const days = (await open({ tab: 'agenda', report: agendaReport() })).getWorksheet('Por día')!
+    const header = findRow(days, 'Día')!
+    expect(days.rowCount - header.number).toBe(4)
+    expect(days.getRow(header.number + 2).getCell(2).value).toBe(0)
+    expect(days.getRow(header.number + 1).getCell(2).value).toBe(5)
+  })
+
+  it('en rangos largos la hoja se llama "Por mes"', async () => {
+    const report = agendaReport({ granularity: 'month', range: { from: '2026-09-01', to: '2026-11-23' }, points: [{ bucket: '2026-09', total: 2, scheduled: 0, completed: 2, canceled: 0, noShow: 0 }] })
+    expect((await open({ tab: 'agenda', report })).getWorksheet('Por mes')).toBeTruthy()
+  })
+})
+

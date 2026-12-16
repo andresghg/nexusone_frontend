@@ -5,6 +5,7 @@ import { buildReportHtml, salesChartSvg } from './reportHtml'
 
 const display = DEFAULT_DISPLAY_FORMAT
 const meta: ReportExportMeta = { companyName: 'Acme SpA', generatedAt: new Date('2026-11-24T15:00:00Z') }
+import { agendaReport } from '../components/fixtures.test-util'
 const flat = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 const point = (over: Partial<SalesPoint> & { bucket: string }): SalesPoint => ({
@@ -22,11 +23,13 @@ const sales = (over: Partial<SalesReport> = {}): SalesReport => ({
   ...over,
 })
 const products = (): TopProductsReport => ({
-  range: { from: '2026-11-01', to: '2026-11-23' }, rank: 'revenue', display,
+  range: { from: '2026-11-01', to: '2026-11-23' }, previousRange: { from: '2026-10-09', to: '2026-10-31' }, rank: 'revenue', display,
+  summary: { products: 2, total: 6760, previousTotal: 5000 },
   products: [
-    { productId: 'p1', sku: 'COLA', description: 'Cola 1L', unit: 'un', quantity: 4, total: 4760, net: 4000 },
-    { productId: null, sku: null, description: 'Flete <b>especial</b>', unit: 'un', quantity: 1.5, total: 2000, net: 1681 },
+    { productId: 'p1', sku: 'COLA', description: 'Cola 1L', unit: 'un', quantity: 4, total: 4760, net: 4000, share: 70.4, averagePrice: 1190, previousQuantity: 2, previousTotal: 2380 },
+    { productId: null, sku: null, description: 'Flete <b>especial</b>', unit: 'un', quantity: 1.5, total: 2000, net: 1681, share: 29.6, averagePrice: 1333, previousQuantity: 0, previousTotal: 0 },
   ],
+  unsold: [{ productId: 'p9', sku: 'VINO', name: 'Vino <i>reserva</i>', unit: 'un', stock: 24, stockValue: 96000 }],
 })
 const receivables = (): ReceivablesReport => ({
   asOf: '2026-11-24', display, documents: 3, total: 4760, overdueDocuments: 2, overdue: 3570,
@@ -162,8 +165,21 @@ describe('buildReportHtml · productos', () => {
   it('lista los productos con SKU, cantidad e importe', () => {
     const text = flat(buildReportHtml({ tab: 'productos', report: products() }, meta))
     expect(text).toContain('Productos más vendidos (por importe)')
-    expect(text).toMatch(/1 Cola 1L COLA 4 un \$\s?4\.760/)
-    expect(text).toMatch(/2 Flete .* Concepto libre 1,5 un \$\s?2\.000/)
+    expect(text).toMatch(/1 Cola 1L COLA 4 un \$\s?4\.760 70,4 % \$\s?1\.190 \+100 %/)
+    expect(text).toMatch(/2 Flete .* Concepto libre 1,5 un \$\s?2\.000 29,6 % \$\s?1\.333 Nuevo/)
+  })
+  it('resume lo vendido frente al período anterior', () => {
+    const text = flat(buildReportHtml({ tab: 'productos', report: products() }, meta))
+    expect(text).toMatch(/Importe vendido \$\s?6\.760/)
+    expect(text).toMatch(/Período anterior: \$\s?5\.000/)
+    expect(text).toContain('Productos vendidos 2')
+  })
+  it('lista los productos con stock y sin ventas, escapando su texto', () => {
+    const html = buildReportHtml({ tab: 'productos', report: products() }, meta)
+    expect(flat(html)).toMatch(/Con stock y sin ventas en el período/)
+    expect(flat(html)).toMatch(/VINO 24 un \$\s?96\.000/)
+    expect(html).not.toContain('<i>reserva</i>')
+    expect(html).toContain('Vino &lt;i&gt;reserva&lt;/i&gt;')
   })
   it('por cantidad lo dice en el título', () => {
     expect(buildReportHtml({ tab: 'productos', report: { ...products(), rank: 'quantity' } }, meta)).toContain('Productos más vendidos (por cantidad)')
@@ -253,3 +269,49 @@ describe('buildReportHtml · por cobrar', () => {
     expect(html).not.toContain('<table')
   })
 })
+
+describe('buildReportHtml · agenda', () => {
+  const html = () => buildReportHtml({ tab: 'agenda', report: agendaReport() }, meta)
+
+  it('lleva el título y el período', () => {
+    const text = flat(html())
+    expect(text).toContain('Reporte de agenda')
+    expect(text).toContain('Acme SpA')
+  })
+
+  it('resume las citas, la asistencia, la cancelación y el tiempo agendado', () => {
+    const text = flat(html())
+    expect(text).toContain('Citas 11')
+    expect(text).toContain('5 atendidas · 1 no asistió · 2 canceladas · 3 pendientes')
+    expect(text).toContain('Asistencia 83,3 %')
+    expect(text).toContain('Cancelación 18,2 %')
+    expect(text).toContain('Tiempo agendado 6 h 30 min')
+  })
+
+  it('lista a cada profesional, y escapa su nombre', () => {
+    const markup = html()
+    expect(flat(markup)).toMatch(/Ana 7 4 1 1 1 80 % 4 h 30 min/)
+    expect(flat(markup)).toMatch(/Sin profesional 1 0 0 0 1 Sin citas cerradas 30 min/)
+    expect(markup).not.toContain('<b>Soto</b>')
+    expect(markup).toContain('Beto &lt;b&gt;Soto&lt;/b&gt;')
+  })
+
+  it('trae los días de la semana y las horas con citas', () => {
+    const text = flat(html())
+    expect(text).toMatch(/Lunes 1 Martes 0/)
+    expect(text).toMatch(/Viernes 5/)
+    expect(text).toMatch(/09:00 3 10:00 4 15:00 2/)
+  })
+
+  it('por día solo lista los días con citas', () => {
+    const text = flat(html())
+    expect(text).toContain('Por día')
+    expect(text).not.toMatch(/21 nov\.? 0/)
+  })
+
+  it('sin citas lo dice en vez de armar tablas vacías', () => {
+    const empty = agendaReport({ totals: { total: 0, scheduled: 0, completed: 0, canceled: 0, noShow: 0, attendanceRate: null, cancellationRate: 0, bookedMinutes: 0, completedMinutes: 0 } })
+    expect(flat(buildReportHtml({ tab: 'agenda', report: empty }, meta))).toContain('Sin citas en este período.')
+  })
+})
+

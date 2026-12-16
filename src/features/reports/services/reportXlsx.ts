@@ -2,6 +2,7 @@ import 'server-only'
 import ExcelJS from 'exceljs'
 import { PAYMENT_METHOD_LABELS } from '@/features/billing/types/billing'
 import {
+  type AgendaReport,
   AGING_LABELS,
   type PaymentsReport,
   type ReceivablesReport,
@@ -10,6 +11,9 @@ import {
   type SalesReport,
   type TopProductsReport,
 } from '../types/report'
+import { durationText } from '../utils/agendaMath'
+import { changeBetween } from '../utils/productsMath'
+import { bucketLabel, hourLabel, weekdayName } from '../utils/reportFormat'
 
 // Excel de los reportes (.xlsx de verdad: los montos son números, las fechas son fechas y los totales son
 // fórmulas, para que la persona pueda ordenar, filtrar y seguir calculando). Solo servidor.
@@ -150,20 +154,127 @@ function products(workbook: ExcelJS.Workbook, report: TopProductsReport, meta: R
     `Productos más vendidos (por ${rank === 'quantity' ? 'cantidad' : 'importe'})`,
     [
       meta.companyName,
-      `Período: ${range.from} al ${range.to}`,
+      `Período: ${range.from} al ${range.to} · Comparado con ${report.previousRange.from} al ${report.previousRange.to}`,
       `Moneda: ${display.currency} · Descuentan lo acreditado con notas de crédito`,
       `Generado: ${stamp(meta, display)}`,
     ],
   )
-  const headerRow = tableHeader(sheet, ['N°', 'Producto', 'SKU', 'Unidad', 'Cantidad', 'Importe (con impuesto)', 'Importe (neto)'], ['left', 'left', 'left', 'left', 'right', 'right', 'right'])
+  const columns = ['N°', 'Producto', 'SKU', 'Unidad', 'Cantidad', 'Importe (con impuesto)', 'Importe (neto)', '% de las ventas', 'Precio medio', 'Período anterior (importe)', 'Variación del importe']
+  const headerRow = tableHeader(sheet, columns, ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right'])
   report.products.forEach((product, index) => {
-    const row = sheet.addRow([index + 1, product.description, product.sku ?? 'Concepto libre', product.unit, product.quantity, product.total, product.net])
+    const change = changeBetween(product.total, product.previousTotal)
+    const variation = change.kind === 'new' ? 'Nuevo' : change.kind === 'up' ? change.percent / 100 : change.kind === 'down' ? -change.percent / 100 : 0
+    const row = sheet.addRow([
+      index + 1,
+      product.description,
+      product.sku ?? 'Concepto libre',
+      product.unit,
+      product.quantity,
+      product.total,
+      product.net,
+      Math.round(product.share * 10) / 1000, // un decimal: evita 70,4 / 100 = 0,7040000000000001
+      product.averagePrice,
+      product.previousTotal,
+      variation,
+    ])
     row.getCell(5).numFmt = '#,##0.###'
     row.getCell(6).numFmt = money
     row.getCell(7).numFmt = money
+    row.getCell(8).numFmt = '0.0%'
+    row.getCell(9).numFmt = money
+    row.getCell(10).numFmt = money
+    row.getCell(11).numFmt = '+0%;-0%;0%'
+    row.getCell(11).alignment = { horizontal: 'right' }
   })
-  setup(sheet, [6, 38, 18, 10, 14, 22, 18])
-  if (report.products.length > 0) sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + report.products.length, column: 7 } }
+  setup(sheet, [6, 38, 18, 10, 14, 22, 18, 16, 16, 24, 20])
+  if (report.products.length > 0) sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + report.products.length, column: columns.length } }
+
+  if (report.unsold.length > 0) {
+    const unsold = workbook.addWorksheet('Sin ventas')
+    heading(unsold, 'Con stock y sin ventas en el período', [
+      meta.companyName,
+      `Período: ${range.from} al ${range.to}`,
+      `Moneda: ${display.currency} · Valor = stock × costo actual del producto`,
+      `Generado: ${stamp(meta, display)}`,
+    ])
+    tableHeader(unsold, ['Producto', 'SKU', 'Unidad', 'Stock', 'Valor en bodega'], ['left', 'left', 'left', 'right', 'right'])
+    for (const product of report.unsold) {
+      const row = unsold.addRow([product.name, product.sku, product.unit, product.stock, product.stockValue])
+      row.getCell(4).numFmt = '#,##0.###'
+      row.getCell(5).numFmt = money
+    }
+    setup(unsold, [38, 18, 10, 14, 20])
+  }
+}
+
+// 83,3 % → 0,833 exacto (dividir 83,3 / 100 deja ruido de coma flotante)
+const ratio = (percent: number) => Math.round(percent * 10) / 1000
+
+function agenda(workbook: ExcelJS.Workbook, report: AgendaReport, meta: ReportExportMeta) {
+  const { display, range, totals } = report
+  const sheet = workbook.addWorksheet('Agenda')
+  heading(sheet, 'Reporte de agenda', [
+    meta.companyName,
+    `Período: ${range.from} al ${range.to} · Las citas se cuentan por su día de inicio`,
+    `Generado: ${stamp(meta, display)}`,
+  ])
+
+  tableHeader(sheet, ['Resumen', 'Valor'], ['left', 'right'])
+  const summary: [string, number | string][] = [
+    ['Citas', totals.total],
+    ['Atendidas', totals.completed],
+    ['No asistió', totals.noShow],
+    ['Canceladas', totals.canceled],
+    ['Pendientes (sin cerrar)', totals.scheduled],
+    ['Asistencia (atendidas sobre cerradas)', totals.attendanceRate === null ? 'Sin citas cerradas' : ratio(totals.attendanceRate)],
+    ['Cancelación', ratio(totals.cancellationRate)],
+    ['Tiempo agendado (sin canceladas)', durationText(totals.bookedMinutes)],
+    ['Tiempo atendido', durationText(totals.completedMinutes)],
+  ]
+  for (const [label, value] of summary) {
+    const row = sheet.addRow([label, value])
+    if (label.startsWith('Asistencia') || label === 'Cancelación') {
+      row.getCell(2).numFmt = '0.0%'
+    }
+    row.getCell(2).alignment = { horizontal: 'right' }
+  }
+  sheet.addRow([])
+
+  const resourceHeader = ['Profesional', 'Citas', 'Atendidas', 'No asistió', 'Canceladas', 'Pendientes', 'Asistencia', 'Tiempo agendado']
+  tableHeader(sheet, resourceHeader, ['left', 'right', 'right', 'right', 'right', 'right', 'right', 'right'])
+  for (const row of report.resources) {
+    const added = sheet.addRow([
+      row.name,
+      row.total,
+      row.completed,
+      row.noShow,
+      row.canceled,
+      row.scheduled,
+      row.attendanceRate === null ? 'Sin cerradas' : ratio(row.attendanceRate),
+      durationText(row.bookedMinutes),
+    ])
+    added.getCell(7).numFmt = '0.0%'
+    added.getCell(7).alignment = { horizontal: 'right' }
+    added.getCell(8).alignment = { horizontal: 'right' }
+  }
+  sheet.addRow([])
+
+  tableHeader(sheet, ['Día de la semana', 'Citas (sin canceladas)'], ['left', 'right'])
+  for (const row of report.weekdays) sheet.addRow([weekdayName(row.weekday, display.locale), row.appointments])
+  sheet.addRow([])
+
+  tableHeader(sheet, ['Hora de inicio', 'Citas (sin canceladas)'], ['left', 'right'])
+  for (const row of report.hours) sheet.addRow([hourLabel(row.hour), row.appointments])
+  setup(sheet, [40, 16, 14, 14, 14, 14, 16, 18])
+
+  const days = workbook.addWorksheet(report.granularity === 'day' ? 'Por día' : 'Por mes')
+  heading(days, report.granularity === 'day' ? 'Citas por día' : 'Citas por mes', [meta.companyName, `Período: ${range.from} al ${range.to}`, `Generado: ${stamp(meta, display)}`])
+  const dayHeader = tableHeader(days, [report.granularity === 'day' ? 'Día' : 'Mes', 'Citas', 'Atendidas', 'No asistió', 'Canceladas', 'Pendientes'], ['left', 'right', 'right', 'right', 'right', 'right'])
+  for (const point of report.points) {
+    days.addRow([bucketLabel(point.bucket, report.granularity, display.locale), point.total, point.completed, point.noShow, point.canceled, point.scheduled])
+  }
+  setup(days, [24, 10, 12, 12, 12, 12])
+  if (report.points.length > 0) days.autoFilter = { from: { row: dayHeader, column: 1 }, to: { row: dayHeader + report.points.length, column: 6 } }
 }
 
 function payments(workbook: ExcelJS.Workbook, report: PaymentsReport, meta: ReportExportMeta) {
@@ -254,11 +365,13 @@ export async function buildReportWorkbook(data: ReportExport, meta: ReportExport
     productos: 'Productos más vendidos',
     cobros: 'Cobros por forma de pago',
     cobrar: 'Cuentas por cobrar',
+    agenda: 'Reporte de agenda',
   }[data.tab]
 
   if (data.tab === 'ventas') sales(workbook, data.report, meta)
   else if (data.tab === 'productos') products(workbook, data.report, meta)
   else if (data.tab === 'cobros') payments(workbook, data.report, meta)
+  else if (data.tab === 'agenda') agenda(workbook, data.report, meta)
   else receivables(workbook, data.report, meta)
 
   return Buffer.from(await workbook.xlsx.writeBuffer())

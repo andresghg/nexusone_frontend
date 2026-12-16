@@ -1,6 +1,7 @@
 import 'server-only'
 import { billingSettingsRepository, type IBillingSettingsRepository } from '@/features/billing/services/BillingSettingsRepository'
 import { DEFAULT_BILLING_SETTINGS } from '@/features/billing/types/billing'
+import { todayInTimezone } from '@/features/billing/utils/dates'
 import { accessService, type IAccessResolver } from '@/features/organization/services/AccessService'
 import type { Permission } from '@/types/navigation'
 import type { z } from 'zod'
@@ -18,7 +19,7 @@ import {
   UpdateAppointmentSchema,
   UpdateResourceSchema,
 } from '../schemas/agendaSchema'
-import type { AgendaDayHours, AppointmentView, ConflictView, ReminderItem, ReminderList, Resource } from '../types/agenda'
+import type { AgendaDayHours, AgendaToday, AppointmentView, ConflictView, ReminderItem, ReminderList, Resource } from '../types/agenda'
 import { checkStatusChange } from '../utils/appointmentStatus'
 import { rangeBoundsUtc } from '../utils/agendaRange'
 import { conflictingIds, findOverlaps, type Slot } from '../utils/overlaps'
@@ -111,6 +112,45 @@ export class AgendaService {
       locale: ctx.locale,
       appointments: rows.map((row) => this.toView(row, ctx.timezone)),
       conflictIds: [...conflictingIds(rows.map(slotOf))],
+    }
+  }
+
+  /** Cómo va el día de hoy (el de la empresa): cuántas citas, cómo van y cuál sigue. Para el panel de inicio. */
+  async todaySummary(userId: string, organizationId: string): Promise<AgendaToday | null> {
+    const ctx = await this.context(userId, organizationId, 'gestion.agenda.read')
+    if (!ctx) return null
+
+    const now = this.now()
+    const today = todayInTimezone(now, ctx.timezone)
+    const bounds = rangeBoundsUtc(today, today, ctx.timezone)
+    if (!bounds.ok) return null
+
+    // findRange trae también las que empezaron ayer y siguen hoy: aquí solo cuentan las que empiezan hoy
+    const rows = (await this.agenda.findRange(ctx.organizationId, bounds.startsAt, bounds.endsAt, undefined)).filter(
+      (row) => row.startsAt >= bounds.startsAt,
+    )
+    const count = (status: AppointmentRow['status']) => rows.filter((row) => row.status === status).length
+
+    const open = rows.filter((row) => row.status === 'scheduled') // ya vienen ordenadas por hora de inicio
+    const upcoming = open.find((row) => row.endsAt > now)
+    return {
+      date: today,
+      total: rows.length,
+      scheduled: open.length,
+      completed: count('completed'),
+      canceled: count('canceled'),
+      noShow: count('no_show'),
+      pastOpen: open.filter((row) => row.endsAt <= now).length,
+      next: upcoming
+        ? {
+            title: upcoming.title,
+            startTime: utcToLocal(upcoming.startsAt, ctx.timezone).time,
+            endTime: utcToLocal(upcoming.endsAt, ctx.timezone).time,
+            resourceName: upcoming.resourceName,
+            who: upcoming.customerName ?? (upcoming.contactName?.trim() || null),
+            inProgress: upcoming.startsAt <= now,
+          }
+        : null,
     }
   }
 

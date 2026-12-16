@@ -1067,3 +1067,94 @@ describe.skipIf(!hasPglite)('Agenda contra Postgres real', () => {
     })
   })
 })
+
+describe.skipIf(!hasPglite)('Agenda de hoy (panel de inicio) contra Postgres real', () => {
+  const todayOf = async (org: string, svc = agenda) => svc.todaySummary(userId, org)
+  const setStatus = (id: string, status: string) => q(`update appointments set status=$2 where id=$1`, [id, status])
+
+  it('cuenta las citas de hoy por estado y dice cuál sigue', async () => {
+    clock = new Date('2026-11-28T15:00:00Z') // 12:00 en Santiago
+    const org = await newOrg()
+    const done = await create(org, { time: '09:00', title: 'Hecha' })
+    await setStatus(done.id, 'completed')
+    await create(org, { time: '12:30', title: 'Próxima' })
+    await create(org, { time: '14:00', title: 'Más tarde' })
+    const canceled = await create(org, { time: '16:00', title: 'Cancelada' })
+    await setStatus(canceled.id, 'canceled')
+
+    const today = await todayOf(org)
+    expect(today).toMatchObject({ date: '2026-11-28', total: 4, completed: 1, scheduled: 2, canceled: 1, noShow: 0, pastOpen: 0 })
+    expect(today?.next).toMatchObject({ title: 'Próxima', startTime: '12:30', endTime: '13:00', inProgress: false })
+  })
+
+  it('una cita ya empezada y sin terminar es "en curso"', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    await create(org, { time: '11:45', durationMinutes: 30, title: 'En curso' })
+    await create(org, { time: '13:00', title: 'Luego' })
+    expect((await todayOf(org))?.next).toMatchObject({ title: 'En curso', inProgress: true })
+  })
+
+  it('las pendientes que ya terminaron y nadie cerró se cuentan aparte, y no son la próxima', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    await create(org, { time: '08:00', title: 'Olvidada 1' })
+    await create(org, { time: '09:00', title: 'Olvidada 2' })
+    await create(org, { time: '17:00', title: 'Tarde' })
+    const today = await todayOf(org)
+    expect(today).toMatchObject({ scheduled: 3, pastOpen: 2 })
+    expect(today?.next?.title).toBe('Tarde')
+  })
+
+  it('sin citas pendientes por delante, no hay próxima', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    const a = await create(org, { time: '09:00' })
+    await setStatus(a.id, 'completed')
+    expect((await todayOf(org))).toMatchObject({ total: 1, next: null, pastOpen: 0 })
+  })
+
+  it('con el cliente registrado dice con quién; si no, usa el nombre libre', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    const customer = await newCustomer(org, 'María Pérez')
+    await create(org, { time: '13:00', customerId: customer })
+    expect((await todayOf(org))?.next?.who).toBe('María Pérez')
+
+    const other = await newOrg()
+    await create(other, { time: '13:00', contactName: 'Juan Libre' })
+    expect((await todayOf(other))?.next?.who).toBe('Juan Libre')
+  })
+
+  it('no cuenta lo de ayer ni lo de mañana, ni la que empezó ayer y termina hoy', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    await create(org, { date: '2026-11-27', time: '10:00', title: 'Ayer' })
+    await create(org, { date: '2026-11-27', time: '23:30', durationMinutes: 60, title: 'Cruza la medianoche' })
+    await create(org, { date: '2026-11-29', time: '10:00', title: 'Mañana' })
+    expect(await todayOf(org)).toMatchObject({ total: 0, next: null })
+  })
+
+  it('"hoy" es el día de la empresa, no el del servidor', async () => {
+    clock = new Date('2026-11-28T23:30:00Z') // 20:30 del 28 en Santiago, pero ya es 29 en Tokio
+    const org = await newOrg()
+    await create(org, { date: '2026-11-28', time: '10:00', title: 'Del 28' })
+    expect((await todayOf(org))?.total).toBe(1)
+    expect(await todayOf(org, serviceFor(ALL, 'Asia/Tokyo'))).toMatchObject({ date: '2026-11-29', total: 0 })
+  })
+
+  it('sin permiso de agenda no devuelve nada', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    await create(org, { time: '13:00' })
+    expect(await todayOf(org, serviceFor([]))).toBeNull()
+  })
+
+  it('no mezcla empresas', async () => {
+    clock = new Date('2026-11-28T15:00:00Z')
+    const org = await newOrg()
+    await create(org, { time: '13:00' })
+    expect((await todayOf(await newOrg()))?.total).toBe(0)
+  })
+})
+

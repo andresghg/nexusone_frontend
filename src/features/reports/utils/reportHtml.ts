@@ -3,6 +3,7 @@ import { formatMoney } from '@/features/billing/utils/formatMoney'
 import { PAYMENT_METHOD_LABELS } from '@/features/billing/types/billing'
 import { formatStock } from '@/features/inventory/utils/format'
 import {
+  type AgendaReport,
   AGING_LABELS,
   type DateRange,
   type Granularity,
@@ -14,8 +15,10 @@ import {
   type SalesReport,
   type TopProductsReport,
 } from '../types/report'
+import { durationText } from './agendaMath'
 import { averagePayment } from './paymentsMath'
-import { bucketLabel, bucketTick, calendarDate, percentOf } from './reportFormat'
+import { changeBetween } from './productsMath'
+import { bucketLabel, bucketTick, calendarDate, hourLabel, percentOf, weekdayName } from './reportFormat'
 
 // El reporte listo para imprimir o guardar como PDF: una página HTML completa y autocontenida (sin recursos
 // externos ni el menú de la aplicación), con el mismo contenido de la pantalla. Funciones puras, fáciles de probar.
@@ -51,6 +54,7 @@ const TITLES = {
   productos: 'Productos más vendidos',
   cobros: 'Cobros por forma de pago',
   cobrar: 'Cuentas por cobrar',
+  agenda: 'Reporte de agenda',
 } as const
 
 type Money = (value: number) => string
@@ -145,16 +149,74 @@ function salesBody(report: SalesReport, money: Money): string {
 
 function productsBody(report: TopProductsReport, money: Money): string {
   if (report.products.length === 0) return '<p class="muted">Sin productos vendidos en este período.</p>'
+  const variation = (product: TopProductsReport['products'][number]) => {
+    const change = changeBetween(product.total, product.previousTotal)
+    return change.kind === 'new' ? 'Nuevo' : change.kind === 'same' ? '=' : `${change.kind === 'up' ? '+' : '−'}${change.percent} %`
+  }
   const rows = report.products
     .map(
       (product, index) =>
         `<tr><td class="num">${index + 1}</td><td>${e(product.description)}<div class="muted">${e(product.sku ?? 'Concepto libre')}</div></td>` +
-        `<td class="num">${e(formatStock(product.quantity, report.display))} ${e(product.unit)}</td><td class="num">${e(money(product.total))}</td></tr>`,
+        `<td class="num">${e(formatStock(product.quantity, report.display))} ${e(product.unit)}</td><td class="num">${e(money(product.total))}</td>` +
+        `<td class="num">${String(product.share).replace('.', ',')} %</td><td class="num">${e(money(product.averagePrice))}</td><td class="num">${e(variation(product))}</td></tr>`,
+    )
+    .join('')
+  const unsold =
+    report.unsold.length === 0
+      ? ''
+      : `<h2>Con stock y sin ventas en el período</h2><table><thead><tr><th>Producto</th><th class="num">Stock</th><th class="num">Valor en bodega</th></tr></thead><tbody>` +
+        report.unsold
+          .map(
+            (product) =>
+              `<tr><td>${e(product.name)}<div class="muted">${e(product.sku)}</div></td><td class="num">${e(formatStock(product.stock, report.display))} ${e(product.unit)}</td><td class="num">${e(money(product.stockValue))}</td></tr>`,
+          )
+          .join('') +
+        `</tbody></table><p class="muted">Valor = stock × costo actual del producto.</p>`
+  return (
+    kpiList([
+      { label: 'Importe vendido', value: money(report.summary.total), detail: `Período anterior: ${money(report.summary.previousTotal)}` },
+      { label: 'Productos vendidos', value: String(report.summary.products) },
+    ]) +
+    `<p class="muted">Descuentan lo acreditado con notas de crédito. Importes con impuesto. La variación compara con el período anterior de igual duración.</p>` +
+    `<table><thead><tr><th class="num">N°</th><th>Producto</th><th class="num">Cantidad</th><th class="num">Importe</th><th class="num">% ventas</th><th class="num">Precio medio</th><th class="num">Variación</th></tr></thead><tbody>${rows}</tbody></table>` +
+    unsold
+  )
+}
+
+function agendaBody(report: AgendaReport): string {
+  const { totals, display } = report
+  if (totals.total === 0) return '<p class="muted">Sin citas en este período.</p>'
+  const rate = (value: number | null) => (value === null ? 'Sin citas cerradas' : `${String(value).replace('.', ',')} %`)
+  const resourceRows = report.resources
+    .map(
+      (row) =>
+        `<tr><td>${e(row.name)}</td><td class="num">${row.total}</td><td class="num">${row.completed}</td><td class="num">${row.noShow}</td><td class="num">${row.canceled}</td><td class="num">${row.scheduled}</td><td class="num">${e(rate(row.attendanceRate))}</td><td class="num">${e(durationText(row.bookedMinutes))}</td></tr>`,
+    )
+    .join('')
+  const weekdayRows = report.weekdays
+    .map((row) => `<tr><td>${e(weekdayName(row.weekday, display.locale))}</td><td class="num">${row.appointments}</td></tr>`)
+    .join('')
+  const hourRows = report.hours.map((row) => `<tr><td>${hourLabel(row.hour)}</td><td class="num">${row.appointments}</td></tr>`).join('')
+  const unit = report.granularity === 'day' ? 'día' : 'mes'
+  const pointRows = report.points
+    .filter((point) => point.total > 0)
+    .map(
+      (point) =>
+        `<tr><td>${e(bucketLabel(point.bucket, report.granularity, display.locale))}</td><td class="num">${point.total}</td><td class="num">${point.completed}</td><td class="num">${point.noShow}</td><td class="num">${point.canceled}</td><td class="num">${point.scheduled}</td></tr>`,
     )
     .join('')
   return (
-    `<p class="muted">Descuentan lo acreditado con notas de crédito. Importes con impuesto.</p>` +
-    `<table><thead><tr><th class="num">N°</th><th>Producto</th><th class="num">Cantidad</th><th class="num">Importe</th></tr></thead><tbody>${rows}</tbody></table>`
+    kpiList([
+      { label: 'Citas', value: String(totals.total), detail: `${totals.completed} atendidas · ${totals.noShow} no asistió · ${totals.canceled} canceladas · ${totals.scheduled} pendientes` },
+      { label: 'Asistencia', value: rate(totals.attendanceRate), detail: 'Atendidas sobre las citas ya cerradas' },
+      { label: 'Cancelación', value: `${String(totals.cancellationRate).replace('.', ',')} %`, detail: 'Canceladas sobre el total de citas' },
+      { label: 'Tiempo agendado', value: durationText(totals.bookedMinutes), detail: `Atendido: ${durationText(totals.completedMinutes)} · sin contar canceladas` },
+    ]) +
+    `<p class="muted">Las citas se cuentan por su día de inicio.</p>` +
+    `<h2>Por profesional</h2><table><thead><tr><th>Profesional</th><th class="num">Citas</th><th class="num">Atendidas</th><th class="num">No asistió</th><th class="num">Canceladas</th><th class="num">Pendientes</th><th class="num">Asistencia</th><th class="num">Tiempo agendado</th></tr></thead><tbody>${resourceRows}</tbody></table>` +
+    `<h2>Por día de la semana</h2><table><thead><tr><th>Día</th><th class="num">Citas (sin canceladas)</th></tr></thead><tbody>${weekdayRows}</tbody></table>` +
+    (hourRows ? `<h2>Horas de más movimiento</h2><table><thead><tr><th>Hora de inicio</th><th class="num">Citas (sin canceladas)</th></tr></thead><tbody>${hourRows}</tbody></table>` : '') +
+    `<h2>Por ${unit}</h2><table><thead><tr><th>${unit === 'día' ? 'Día' : 'Mes'}</th><th class="num">Citas</th><th class="num">Atendidas</th><th class="num">No asistió</th><th class="num">Canceladas</th><th class="num">Pendientes</th></tr></thead><tbody>${pointRows}</tbody></table>`
   )
 }
 
@@ -233,7 +295,9 @@ export function buildReportHtml(data: ReportExport, meta: ReportExportMeta): str
         ? productsBody(data.report, money)
         : data.tab === 'cobros'
           ? paymentsBody(data.report, money)
-          : receivablesBody(data.report, money)
+          : data.tab === 'agenda'
+            ? agendaBody(data.report)
+            : receivablesBody(data.report, money)
 
   let generated: string
   try {

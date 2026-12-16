@@ -53,6 +53,11 @@ export async function loadReport(
     return done('report' in result ? { tab: 'productos', report: result.report } : { tab: 'productos', error: result.error })
   }
 
+  if (query.tab === 'agenda') {
+    const result = await service.agenda(userId, organizationId, range)
+    return done('report' in result ? { tab: 'agenda', report: result.report } : { tab: 'agenda', error: result.error })
+  }
+
   if (query.tab === 'cobros') {
     const result = await service.payments(userId, organizationId, range)
     return done('report' in result ? { tab: 'cobros', report: result.report } : { tab: 'cobros', error: result.error })

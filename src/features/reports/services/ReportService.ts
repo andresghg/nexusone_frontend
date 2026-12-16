@@ -5,15 +5,19 @@ import { accessService, type IAccessResolver } from '@/features/organization/ser
 import type { Permission } from '@/types/navigation'
 import {
   AGING_BUCKETS,
+  type AgendaReport,
   type DashboardSummary,
   type DateRange,
   type PaymentsReport,
   type ProductRank,
+  type RankedProduct,
   type ReceivablesReport,
   type SalesReport,
   type TopProductsReport,
 } from '../types/report'
-import { bucketsBetween, granularityFor, rangeError } from '../utils/reportRange'
+import { buildAgendaReport } from '../utils/agendaMath'
+import { averagePrice, sharePercent } from '../utils/productsMath'
+import { bucketsBetween, granularityFor, previousRange, rangeError } from '../utils/reportRange'
 import { fillBuckets, minor, summarize } from '../utils/salesMath'
 import { fromMinorUnits } from '@/features/billing/utils/minorUnits'
 import { reportRepository, type IReportRepository } from './ReportRepository'
@@ -21,7 +25,10 @@ import { reportRepository, type IReportRepository } from './ReportRepository'
 export const TOP_PRODUCTS_DEFAULT = 10
 export const TOP_PRODUCTS_MAX = 200 // la pantalla muestra 20; la descarga a Excel trae hasta 200
 export const DEBTORS_LIMIT = 10
+export const UNSOLD_LIMIT = 10 // productos con stock y sin ventas que muestra el reporte
+export const BEST_SELLERS_LIMIT = 5 // los más vendidos del mes en el panel de inicio
 const NO_ACCESS = 'No tienes permisos para ver los reportes'
+const NO_AGENDA_ACCESS = 'No tienes permisos para ver la agenda'
 const WALK_IN = 'Consumidor final'
 
 type Failure = { error: string }
@@ -97,8 +104,50 @@ export class ReportService {
     const rank = input.rank === 'quantity' ? 'quantity' : 'revenue'
     const limit = Math.min(Math.max(Math.trunc(input.limit ?? TOP_PRODUCTS_DEFAULT) || TOP_PRODUCTS_DEFAULT, 1), TOP_PRODUCTS_MAX)
     const { display } = await this.load(access.organizationId)
-    const products = await this.reports.topProducts(access.organizationId, range, display.timezone, rank, limit)
-    return { report: { range, rank, display, products } }
+    const orgId = access.organizationId
+    const tz = display.timezone
+    const previous = previousRange(range)
+
+    const [ranked, summary, previousSummary, unsold] = await Promise.all([
+      this.reports.topProducts(orgId, range, tz, rank, limit),
+      this.reports.productSummary(orgId, range, tz),
+      this.reports.productSummary(orgId, previous, tz),
+      this.reports.unsoldProducts(orgId, range, tz, UNSOLD_LIMIT),
+    ])
+
+    // Lo que se vendió de esos mismos productos en el período anterior, para mostrar si suben o bajan
+    const keyOf = (product: { productId: string | null; description: string }) => product.productId ?? `d:${product.description}`
+    const before = new Map((await this.reports.productsSold(orgId, previous, tz, ranked.map(keyOf))).map((row) => [row.key, row]))
+    const decimals = display.currencyDecimals
+
+    const products = ranked.map(
+      (product): RankedProduct => ({
+        ...product,
+        share: sharePercent(product.total, summary.total),
+        averagePrice: averagePrice(product.total, product.quantity, decimals),
+        previousQuantity: before.get(keyOf(product))?.quantity ?? 0,
+        previousTotal: before.get(keyOf(product))?.total ?? 0,
+      }),
+    )
+
+    return {
+      report: {
+        range,
+        previousRange: previous,
+        rank,
+        display,
+        summary: { products: summary.products, total: summary.total, previousTotal: previousSummary.total },
+        products,
+        unsold: unsold.map((row) => ({
+          productId: row.productId,
+          sku: row.sku,
+          name: row.name,
+          unit: row.unit,
+          stock: row.stock,
+          stockValue: fromMinorUnits(minor(row.stock * row.cost, decimals), decimals),
+        })),
+      },
+    }
   }
 
   /**
@@ -138,6 +187,30 @@ export class ReportService {
         methods,
       },
     }
+  }
+
+  /**
+   * Citas del período por estado, profesional, día de la semana y hora. Es un reporte de Reportes, pero habla de la
+   * agenda: exige poder ver los dos. Los días se cuentan por el día de INICIO de la cita, en la zona de la empresa.
+   */
+  async agenda(userId: string, organizationId: string, range: DateRange): Promise<Failure | { report: AgendaReport }> {
+    const access = await this.authorize(userId, organizationId, 'finanzas.reportes.read')
+    if (!access) return fail(NO_ACCESS)
+    if (!(await this.authorize(userId, organizationId, 'gestion.agenda.read'))) return fail(NO_AGENDA_ACCESS)
+    const invalid = rangeError(range)
+    if (invalid) return fail(invalid)
+
+    const { display } = await this.load(access.organizationId)
+    const granularity = granularityFor(range)
+    const orgId = access.organizationId
+    const tz = display.timezone
+    const [buckets, resources, weekdays, hours] = await Promise.all([
+      this.reports.agendaBuckets(orgId, range, tz, granularity),
+      this.reports.agendaByResource(orgId, range, tz),
+      this.reports.agendaByWeekday(orgId, range, tz),
+      this.reports.agendaByHour(orgId, range, tz),
+    ])
+    return { report: buildAgendaReport({ range, granularity, display, buckets, resources, weekdays, hours }) }
   }
 
   /** Lo que se debe hoy: por tramo de atraso y por cliente. Descuenta notas de crédito y cobros. */
@@ -183,9 +256,10 @@ export class ReportService {
     // Un solo recorrido por día desde el más antiguo de los rangos que se muestran (mes en curso o 7 días), y de ahí se arma todo
     const from = monthStart < weekStart ? monthStart : weekStart
     const earliest = from < yesterday ? from : yesterday
-    const [sales, receivables] = await Promise.all([
+    const [sales, receivables, bestSellers] = await Promise.all([
       this.reports.salesBuckets(orgId, { from: earliest, to: today }, display.timezone, 'day'),
       this.buildReceivables(orgId, today, display),
+      this.reports.topProducts(orgId, month, display.timezone, 'revenue', BEST_SELLERS_LIMIT),
     ])
 
     const decimals = display.currencyDecimals
@@ -202,6 +276,7 @@ export class ReportService {
       week: { documents: net({ from: weekStart, to: today }).documents },
       month: { netTotal: monthTotals.netTotal, documents: monthTotals.documents, averageTicket: monthTotals.averageTicket },
       receivables: { total: receivables.total, overdue: receivables.overdue },
+      bestSellers,
     }
   }
 }

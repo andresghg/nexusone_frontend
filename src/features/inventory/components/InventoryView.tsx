@@ -136,7 +136,7 @@ export function InventoryView({
 
       {canWrite && movementProduct && (
         <MovementDialog
-          key={movementKey}
+          key={`movement-${movementKey}`}
           open
           onOpenChange={(open) => !open && setMovementProduct(null)}
           organizationId={organizationId}
@@ -148,7 +148,7 @@ export function InventoryView({
       {canWrite && (
         <>
           <ProductFormSheet
-            key={formKey}
+            key={`form-${formKey}`}
             open={formOpen}
             onOpenChange={setFormOpen}
             organizationId={organizationId}
@@ -157,7 +157,7 @@ export function InventoryView({
             currency={display.currency}
           />
           <BulkTaxDialog
-            key={bulkTaxKey}
+            key={`bulk-tax-${bulkTaxKey}`}
             open={bulkTaxOpen}
             onOpenChange={setBulkTaxOpen}
             organizationId={organizationId}

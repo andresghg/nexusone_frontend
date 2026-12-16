@@ -33,6 +33,19 @@ export type AppointmentView = {
   durationMinutes: number
 }
 
+/** La agenda de hoy en una mirada, para el panel de inicio (el día y las horas, en la zona de la empresa). */
+export type AgendaToday = {
+  date: string // YYYY-MM-DD
+  total: number // citas que empiezan hoy, de cualquier estado
+  scheduled: number
+  completed: number
+  canceled: number
+  noShow: number
+  pastOpen: number // pendientes que ya terminaron y nadie cerró (atendida, cancelada o no asistió)
+  /** La cita pendiente en curso o la próxima de hoy; null si ya no queda ninguna. */
+  next: { title: string; startTime: string; endTime: string; resourceName: string | null; who: string | null; inProgress: boolean } | null
+}
+
 export type ConflictView = { id: string; title: string; startTime: string; endTime: string; resourceName: string | null }
 
 /** Horario de atención de un día. `weekday`: 1 = lunes … 7 = domingo. Si está cerrado, `open` y `close` se ignoran. */

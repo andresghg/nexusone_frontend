@@ -59,11 +59,38 @@ export type TopProduct = {
   net: number // sin impuesto, vendido − acreditado
 }
 
+/** Un producto del ranking, con lo que lo sitúa: su peso en las ventas, su precio medio y cómo venía antes. */
+export type RankedProduct = TopProduct & {
+  share: number // % del importe vendido en el período (todos los productos, no solo los de la lista), 1 decimal
+  averagePrice: number // importe con impuesto / cantidad
+  previousQuantity: number // lo mismo en el período anterior de igual duración (0 si no se vendió)
+  previousTotal: number
+}
+
+/** Producto con stock que no registra ventas en el período (plata detenida en bodega). */
+export type UnsoldProduct = {
+  productId: string
+  sku: string
+  name: string
+  unit: string
+  stock: number
+  stockValue: number // stock × costo actual del producto
+}
+
+export type ProductsSummary = {
+  products: number // productos distintos vendidos (neto de notas de crédito)
+  total: number // importe con impuesto vendido en el período
+  previousTotal: number // lo mismo en el período anterior
+}
+
 export type TopProductsReport = {
   range: DateRange
+  previousRange: DateRange // el período inmediatamente anterior, de igual duración
   rank: ProductRank
   display: DisplayFormat
-  products: TopProduct[]
+  summary: ProductsSummary
+  products: RankedProduct[]
+  unsold: UnsoldProduct[] // los de mayor valor en bodega primero
 }
 
 export const AGING_BUCKETS = ['current', 'd1_30', 'd31_60', 'd61_90', 'd90_plus'] as const
@@ -116,17 +143,52 @@ export type DashboardSummary = {
   week: { documents: number } // los últimos 7 días contando hoy
   month: { netTotal: number; documents: number; averageTicket: number } // del día 1 a hoy
   receivables: { total: number; overdue: number }
+  bestSellers: TopProduct[] // los más vendidos del mes por importe (hasta 5)
 }
 
 // Lo que se exporta (a Excel o a PDF): el reporte de una pestaña. Vive aquí, y no junto al generador de Excel,
+/** Citas por estado. `total` es la suma de los cuatro. */
+export type AgendaCounts = { total: number; scheduled: number; completed: number; canceled: number; noShow: number }
+
+/** Citas de un día (o de un mes en rangos largos). */
+export type AgendaPoint = AgendaCounts & { bucket: string }
+
+/** Citas de un profesional (o las que no tienen profesional asignado). */
+export type AgendaResourceRow = AgendaCounts & {
+  resourceId: string | null
+  name: string
+  bookedMinutes: number // tiempo de las citas no canceladas
+  attendanceRate: number | null // % de atendidas entre las que se cerraron (atendidas + no asistió); null si ninguna se cerró
+}
+
+export type AgendaWeekdayRow = { weekday: number; appointments: number } // 1 = lunes … 7 = domingo; sin canceladas
+export type AgendaHourRow = { hour: number; appointments: number } // hora local de inicio (0–23); sin canceladas
+
+export type AgendaReport = {
+  range: DateRange
+  granularity: Granularity
+  display: DisplayFormat
+  totals: AgendaCounts & {
+    attendanceRate: number | null // atendidas / (atendidas + no asistió), en %; null si no hay citas cerradas
+    cancellationRate: number // canceladas / total, en %
+    bookedMinutes: number // tiempo de las citas no canceladas
+    completedMinutes: number // tiempo de las atendidas
+  }
+  points: AgendaPoint[] // todos los períodos del rango, también los sin citas
+  resources: AgendaResourceRow[] // más citas primero
+  weekdays: AgendaWeekdayRow[] // siempre los siete días
+  hours: AgendaHourRow[] // solo las horas con citas, de menor a mayor
+}
+
 // para que el navegador pueda usarlo sin traer la librería de planillas.
 export type ReportExport =
   | { tab: 'ventas'; report: SalesReport }
   | { tab: 'productos'; report: TopProductsReport }
   | { tab: 'cobros'; report: PaymentsReport }
   | { tab: 'cobrar'; report: ReceivablesReport }
+  | { tab: 'agenda'; report: AgendaReport }
 
 export type ReportExportMeta = { companyName: string; generatedAt: Date }
 
 // Lo que muestra la pantalla de una pestaña: el reporte, o el motivo por el que no hay reporte.
-export type ReportData = ReportExport | { tab: 'ventas' | 'productos' | 'cobros' | 'cobrar'; error: string }
+export type ReportData = ReportExport | { tab: 'ventas' | 'productos' | 'cobros' | 'cobrar' | 'agenda'; error: string }

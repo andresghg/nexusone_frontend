@@ -22,6 +22,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (!permissions.includes('finanzas.reportes.read')) return problem('No tienes permisos para ver los reportes', 403)
 
   const query = parseReportParams(Object.fromEntries(new URL(request.url).searchParams))
+  // El reporte de agenda cuenta citas: además de reportes exige poder ver la agenda
+  if (query.tab === 'agenda' && !permissions.includes('gestion.agenda.read')) return problem('No tienes permisos para ver la agenda', 403)
   const loaded = await loadReport(user.id, organization.id, query, { productLimit: EXPORT_PRODUCTS })
   if (loaded.status === 'forbidden') return problem('No tienes permisos para ver los reportes', 403)
   if ('error' in loaded.data) return problem(loaded.data.error, loaded.status === 'invalid' ? 400 : 500)

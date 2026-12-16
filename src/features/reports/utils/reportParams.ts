@@ -9,7 +9,7 @@ import {
 // Estado de la pantalla de reportes guardado en la URL (se puede recargar, compartir y usar "atrás").
 // Seguro para el cliente: no importa nada de servidor.
 
-export const REPORT_TABS = ['ventas', 'productos', 'cobros', 'cobrar'] as const
+export const REPORT_TABS = ['ventas', 'productos', 'cobros', 'cobrar', 'agenda'] as const
 export type ReportTab = (typeof REPORT_TABS)[number]
 
 export const REPORT_TAB_LABELS: Record<ReportTab, string> = {
@@ -17,6 +17,7 @@ export const REPORT_TAB_LABELS: Record<ReportTab, string> = {
   productos: 'Productos',
   cobros: 'Cobros',
   cobrar: 'Por cobrar',
+  agenda: 'Agenda',
 }
 
 export const REPORT_PERIODS = ['hoy', '7d', '30d', 'mes', 'mes-pasado', 'anio', 'personalizado'] as const

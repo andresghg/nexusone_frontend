@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/shared/components/ui/select'
+import { SearchableSelect } from '@/shared/components/SearchableSelect'
 import { Spinner } from '@/shared/components/ui/spinner'
 import { Switch } from '@/shared/components/ui/switch'
 import { updateBillingSettingsAction } from '../action/billing-settings-action'
@@ -28,11 +29,7 @@ import {
 } from '../types/billing'
 import { documentPrefix, formatDocumentNumber } from '../utils/documentNumber'
 import { currencyDefaultDecimals, formatMoney } from '../utils/formatMoney'
-import {
-  CURRENCY_SUGGESTIONS,
-  LOCALE_SUGGESTIONS,
-  TIMEZONE_SUGGESTIONS,
-} from '../utils/settingsOptions'
+import { buildCurrencyOptions, buildLocaleOptions, getTimezoneOptions } from '../utils/settingsOptions'
 import { buildPreview } from '../utils/settingsPreview'
 
 type Props = {
@@ -47,6 +44,13 @@ const DECIMAL_OPTIONS = [
 ] as const
 
 const PREFIX_PATTERN = /^[A-Z0-9]{1,5}$/
+
+const CURRENCY_HINT = 'Elige de la lista o busca por código o nombre, ej. CLP o dólar.'
+const TIMEZONE_HINT = 'Define la fecha y hora de emisión.'
+const LOCALE_HINT = 'Define cómo se escriben números y fechas.'
+// Todas las monedas del navegador: se arma una sola vez por carga
+const currencyOptions = buildCurrencyOptions()
+const localeOptions = buildLocaleOptions()
 
 // Atributos de accesibilidad de un campo: marca el error y enlaza el mensaje (error o ayuda).
 const describe = (id: string, error?: string, hint?: string) => ({
@@ -260,21 +264,24 @@ export function BillingSettingsForm({ organizationId, settings }: Props) {
     <form onSubmit={onSubmit} noValidate className="divide-y">
       <Section title="Moneda y formato" description="Cómo se calculan y se muestran los montos de tus documentos.">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="currency" label="Moneda" error={errors.currency?.message} hint="Código de 3 letras, ej. CLP o USD.">
-            <Input
-              id="currency"
-              list="currency-options"
-              autoComplete="off"
-              maxLength={3}
-              className="uppercase"
-              {...describe('currency', errors.currency?.message, 'Código de 3 letras, ej. CLP o USD.')}
-              {...register('currency')}
+          <Field id="currency" label="Moneda" error={errors.currency?.message} hint={CURRENCY_HINT}>
+            <Controller
+              control={control}
+              name="currency"
+              render={({ field }) => (
+                <SearchableSelect
+                  id="currency"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={currencyOptions}
+                  placeholder="Elige una moneda"
+                  searchPlaceholder="Buscar por código o nombre…"
+                  emptyText="No hay monedas con ese nombre."
+                  {...describe('currency', errors.currency?.message, CURRENCY_HINT)}
+                />
+              )}
             />
-            <datalist id="currency-options">
-              {CURRENCY_SUGGESTIONS.map((code) => (
-                <option key={code} value={code} />
-              ))}
-            </datalist>
           </Field>
 
           <Field id="currencyDecimals" label="Decimales" error={errors.currencyDecimals?.message} hint={decimalsHint}>
@@ -308,40 +315,50 @@ export function BillingSettingsForm({ organizationId, settings }: Props) {
             id="locale"
             label="Idioma y región"
             error={errors.locale?.message}
-            hint="Define cómo se escriben números y fechas."
+            hint={LOCALE_HINT}
           >
-            <Input
-              id="locale"
-              list="locale-options"
-              autoComplete="off"
-              {...describe('locale', errors.locale?.message, 'Define cómo se escriben números y fechas.')}
-              {...register('locale')}
+            <Controller
+              control={control}
+              name="locale"
+              render={({ field }) => (
+                <SearchableSelect
+                  id="locale"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={localeOptions}
+                  placeholder="Elige un idioma y región"
+                  searchPlaceholder="Buscar idioma o país…"
+                  emptyText="No hay idiomas con ese nombre."
+                  {...describe('locale', errors.locale?.message, LOCALE_HINT)}
+                />
+              )}
             />
-            <datalist id="locale-options">
-              {LOCALE_SUGGESTIONS.map((code) => (
-                <option key={code} value={code} />
-              ))}
-            </datalist>
           </Field>
 
           <Field
             id="timezone"
             label="Zona horaria"
             error={errors.timezone?.message}
-            hint="Define la fecha y hora de emisión."
+            hint={TIMEZONE_HINT}
           >
-            <Input
-              id="timezone"
-              list="timezone-options"
-              autoComplete="off"
-              {...describe('timezone', errors.timezone?.message, 'Define la fecha y hora de emisión.')}
-              {...register('timezone')}
+            <Controller
+              control={control}
+              name="timezone"
+              render={({ field }) => (
+                <SearchableSelect
+                  id="timezone"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={getTimezoneOptions}
+                  placeholder="Elige una zona horaria"
+                  searchPlaceholder="Buscar ciudad, región o GMT-3…"
+                  emptyText="No hay zonas horarias con ese nombre."
+                  {...describe('timezone', errors.timezone?.message, TIMEZONE_HINT)}
+                />
+              )}
             />
-            <datalist id="timezone-options">
-              {TIMEZONE_SUGGESTIONS.map((zone) => (
-                <option key={zone} value={zone} />
-              ))}
-            </datalist>
           </Field>
         </div>
       </Section>

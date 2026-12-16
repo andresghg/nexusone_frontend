@@ -24,6 +24,7 @@ import {
   type ReportTab,
 } from '../utils/reportParams'
 import { rangeError } from '../utils/reportRange'
+import { AgendaTab } from './AgendaTab'
 import { ExportMenu } from './ExportMenu'
 import { PaymentsTab } from './PaymentsTab'
 import { ProductsTab } from './ProductsTab'
@@ -41,10 +42,11 @@ type Props = {
   display: DisplayFormat
   data: ReportData
   companyName: string // para el encabezado de lo que se imprime o descarga
+  canViewAgenda?: boolean // la pestaña Agenda exige también poder ver la agenda
   print?: (html: string) => void
 }
 
-export function ReportsView({ query, range, today, display, data, companyName, print }: Props) {
+export function ReportsView({ query, range, today, display, data, companyName, canViewAgenda = false, print }: Props) {
   const router = useRouter()
   const pathname = usePathname()
   const [pending, startTransition] = useTransition()
@@ -72,6 +74,8 @@ export function ReportsView({ query, range, today, display, data, companyName, p
     if (rangeError(next) === null) navigate({ period: 'personalizado', from: next.from, to: next.to })
   }
 
+  // Sin permiso de agenda la pestaña no se ofrece (si llegan por la URL, ven el aviso de falta de permiso)
+  const tabs = REPORT_TABS.filter((tab) => tab !== 'agenda' || canViewAgenda || query.tab === 'agenda')
   const showPeriod = query.tab !== 'cobrar' // lo que se debe es "hoy", no depende de un período
   const sameDay = range.from === range.to
   const rangeText = sameDay
@@ -84,7 +88,7 @@ export function ReportsView({ query, range, today, display, data, companyName, p
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Reportes</h1>
           <p className="text-sm text-muted-foreground">
-            Ventas, productos, cobros y cuentas por cobrar de tu empresa. Los montos están en {display.currency}.
+            Ventas, productos, cobros{canViewAgenda ? ', agenda' : ''} y cuentas por cobrar de tu empresa. Los montos están en {display.currency}.
           </p>
         </div>
         <ExportMenu
@@ -97,7 +101,7 @@ export function ReportsView({ query, range, today, display, data, companyName, p
 
       <Tabs value={query.tab} onValueChange={(tab) => navigate({ tab: tab as ReportTab })} className="space-y-4">
         <TabsList className="w-full sm:w-fit">
-          {REPORT_TABS.map((tab) => (
+          {tabs.map((tab) => (
             <TabsTrigger key={tab} value={tab} className="flex-1 sm:flex-none">
               {REPORT_TAB_LABELS[tab]}
             </TabsTrigger>
@@ -192,7 +196,7 @@ export function ReportsView({ query, range, today, display, data, companyName, p
           {pending ? 'Actualizando el reporte…' : ''}
         </p>
 
-        {REPORT_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <TabsContent key={tab} value={tab} aria-busy={pending} className={pending ? 'opacity-60 transition-opacity' : ''}>
             {data.tab === tab && <ReportBody data={data} />}
           </TabsContent>
@@ -219,5 +223,7 @@ function ReportBody({ data }: { data: ReportData }) {
       return <PaymentsTab report={data.report} />
     case 'cobrar':
       return <ReceivablesTab report={data.report} />
+    case 'agenda':
+      return <AgendaTab report={data.report} />
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_DISPLAY_FORMAT } from '@/features/billing/types/billing'
-import type { PaymentsReport, ReceivablesReport, SalesReport, TopProductsReport } from '../types/report'
+import type { AgendaReport, PaymentsReport, ReceivablesReport, SalesReport, TopProductsReport } from '../types/report'
 import { parseReportParams } from '../utils/reportParams'
 import { loadReport } from './loadReport'
 import type { ReportService } from './ReportService'
@@ -8,13 +8,14 @@ import type { ReportService } from './ReportService'
 const display = DEFAULT_DISPLAY_FORMAT
 const today = '2026-11-23'
 
-function fake(over: { context?: unknown; sales?: unknown; products?: unknown; payments?: unknown; receivables?: unknown } = {}) {
+function fake(over: { context?: unknown; sales?: unknown; products?: unknown; payments?: unknown; receivables?: unknown; agenda?: unknown } = {}) {
   const service = {
     context: vi.fn().mockResolvedValue('context' in over ? over.context : { display, today }),
     sales: vi.fn().mockResolvedValue(over.sales ?? { report: { tag: 'ventas' } as unknown as SalesReport }),
     topProducts: vi.fn().mockResolvedValue(over.products ?? { report: { tag: 'productos' } as unknown as TopProductsReport }),
     payments: vi.fn().mockResolvedValue(over.payments ?? { report: { tag: 'cobros' } as unknown as PaymentsReport }),
     receivables: vi.fn().mockResolvedValue(over.receivables ?? { report: { tag: 'cobrar' } as unknown as ReceivablesReport }),
+    agenda: vi.fn().mockResolvedValue(over.agenda ?? { report: { tag: 'agenda' } as unknown as AgendaReport }),
   }
   return { service, run: (params: Record<string, string>, limit = 20) => loadReport('u1', 'org-1', parseReportParams(params), { productLimit: limit }, service as unknown as ReportService) }
 }
@@ -45,6 +46,23 @@ describe('loadReport', () => {
     expect(service.sales).not.toHaveBeenCalled()
     expect(service.topProducts).not.toHaveBeenCalled()
     expect(service.receivables).not.toHaveBeenCalled()
+  })
+
+  it('agenda: consulta el período resuelto y solo esa pestaña', async () => {
+    const { service, run } = fake()
+    const result = await run({ tab: 'agenda', periodo: '7d' })
+    expect(service.agenda).toHaveBeenCalledWith('u1', 'org-1', { from: '2026-11-17', to: '2026-11-23' })
+    expect(result).toMatchObject({ status: 'ok', data: { tab: 'agenda' } })
+    expect(service.sales).not.toHaveBeenCalled()
+    expect(service.payments).not.toHaveBeenCalled()
+  })
+
+  it('agenda con un período inválido no consulta y lo dice', async () => {
+    const { service, run } = fake()
+    const result = await run({ tab: 'agenda', periodo: 'personalizado', desde: '2026-11-30', hasta: '2026-11-01' })
+    expect(service.agenda).not.toHaveBeenCalled()
+    expect(result.status).toBe('invalid')
+    expect(result.data).toEqual({ tab: 'agenda', error: 'La fecha de inicio no puede ser posterior a la de término' })
   })
 
   it('cobros con un período personalizado inválido no consulta y lo dice', async () => {
@@ -88,5 +106,10 @@ describe('loadReport', () => {
     expect((await run({ tab: 'productos' })).data).toEqual({ tab: 'productos', error: 'p' })
     expect((await run({ tab: 'cobros' })).data).toEqual({ tab: 'cobros', error: 'c' })
     expect((await run({ tab: 'cobrar' })).data).toEqual({ tab: 'cobrar', error: 'r' })
+  })
+
+  it('sin permiso de agenda el servicio lo dice y se entrega en la pestaña de agenda', async () => {
+    const { run } = fake({ agenda: { error: 'No tienes permisos para ver la agenda' } })
+    expect((await run({ tab: 'agenda' })).data).toEqual({ tab: 'agenda', error: 'No tienes permisos para ver la agenda' })
   })
 })

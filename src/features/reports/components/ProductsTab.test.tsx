@@ -48,10 +48,16 @@ describe('ProductsTab', () => {
   })
 
   it('sin productos explica por qué', () => {
-    render(<ProductsTab report={productsReport({ products: [] })} />)
+    render(<ProductsTab report={productsReport({ products: [], unsold: [] })} />)
     expect(screen.getByText('Sin productos vendidos en este período')).toBeTruthy()
     expect(screen.getByText(/totalmente acreditado/)).toBeTruthy()
     expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it('sin ventas pero con stock, igual muestra lo que está detenido en bodega', () => {
+    render(<ProductsTab report={productsReport({ products: [] })} />)
+    expect(screen.getByText('Sin productos vendidos en este período')).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Productos con stock sin ventas' })).toBeTruthy()
   })
 
   it('usa la moneda y el idioma de la empresa', () => {
@@ -60,3 +66,64 @@ describe('ProductsTab', () => {
     expect(items()[2].textContent).toContain('1.5 un')
   })
 })
+
+describe('ProductsTab · contexto del ranking', () => {
+  const unsoldItems = () => within(screen.getByRole('list', { name: 'Productos con stock sin ventas' })).getAllByRole('listitem')
+
+  it('resume el importe vendido frente al período anterior, y cuántos productos distintos se vendieron', () => {
+    render(<ProductsTab report={productsReport()} />)
+    const summary = screen.getByText('Importe vendido').closest('div')!
+    expect(summary.textContent).toMatch(/\$\s?12\.000/)
+    expect(summary.textContent).toContain('20 %') // 12.000 vs 10.000
+    expect(summary.textContent).toContain('más que el período anterior')
+    expect(summary.textContent).toContain('vs 9 oct 2026 al 31 oct 2026')
+    expect(screen.getByText('Productos vendidos').closest('div')!.textContent).toContain('5')
+  })
+
+  it('la concentración suma la participación de los tres primeros', () => {
+    render(<ProductsTab report={productsReport()} />)
+    expect(screen.getByText('Concentración').closest('div')!.textContent).toContain('89,7 %') // 39,7 + 33,3 + 16,7
+  })
+
+  it('cada producto muestra su participación y su precio medio', () => {
+    render(<ProductsTab report={productsReport()} />)
+    expect(items()[0].textContent).toContain('39,7 % de las ventas')
+    expect(items()[0].textContent).toMatch(/precio medio \$\s?1\.190/)
+  })
+
+  it('la variación compara con el período anterior según lo que se ordena (importe o cantidad)', () => {
+    const { unmount } = render(<ProductsTab report={productsReport()} />)
+    // Por importe: Cola 4.760 vs 2.380 (+100 %), Agua 4.000 vs 4.800 (−17 %), Flete sin ventas antes (nuevo)
+    expect(items()[0].textContent).toContain('100 % más que el período anterior')
+    expect(items()[1].textContent).toContain('17 % menos que el período anterior')
+    expect(items()[2].textContent).toContain('No se vendía en el período anterior')
+    unmount()
+
+    // Por cantidad: Cola 4 vs 2 (+100 %), Agua 10 vs 12 (−17 %)
+    render(<ProductsTab report={productsReport({ rank: 'quantity' })} />)
+    expect(items()[1].textContent).toContain('17 % menos que el período anterior')
+  })
+
+  it('un producto igual que antes lo dice, sin inventar un cambio', () => {
+    const base = productsReport()
+    render(<ProductsTab report={productsReport({ products: [{ ...base.products[0], previousTotal: base.products[0].total }] })} />)
+    expect(items()[0].textContent).toContain('Sin cambios frente al período anterior')
+  })
+
+  it('lista los productos con stock y sin ventas, con su stock y su valor en bodega', () => {
+    render(<ProductsTab report={productsReport()} />)
+    expect(screen.getByText('Con stock y sin ventas en el período')).toBeTruthy()
+    const rows = unsoldItems()
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('Vino reserva')
+    expect(rows[0].textContent).toContain('VINO · 24 un en stock')
+    expect(rows[0].textContent).toMatch(/\$\s?96\.000/)
+    expect(rows[1].textContent).toContain('5,5 kg en stock')
+  })
+
+  it('sin productos detenidos en bodega no muestra esa sección', () => {
+    render(<ProductsTab report={productsReport({ unsold: [] })} />)
+    expect(screen.queryByText('Con stock y sin ventas en el período')).toBeNull()
+  })
+})
+

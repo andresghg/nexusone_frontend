@@ -17,8 +17,11 @@ describe('reportFilename', () => {
     expect(reportFilename('cobrar', { from: '2026-01-01', to: '2026-11-23' }, '2026-11-24', 'xlsx')).toBe('reporte-por-cobrar_2026-11-24.xlsx')
     expect(reportFilename('cobrar', null, '2026-11-24', 'xlsx')).toBe('reporte-por-cobrar_2026-11-24.xlsx')
   })
+  it('la agenda lleva su período, como ventas, productos y cobros', () => {
+    expect(reportFilename('agenda', { from: '2026-11-01', to: '2026-11-23' }, '2026-11-23', 'xlsx')).toBe('reporte-agenda_2026-11-01_2026-11-23.xlsx')
+  })
   it('nunca incluye espacios ni caracteres que un sistema de archivos rechace', () => {
-    for (const tab of ['ventas', 'productos', 'cobros', 'cobrar'] as const) {
+    for (const tab of ['ventas', 'productos', 'cobros', 'cobrar', 'agenda'] as const) {
       expect(reportFilename(tab, { from: '2026-11-01', to: '2026-11-23' }, '2026-11-23', 'xlsx')).toMatch(/^[a-z0-9_.-]+$/)
     }
   })

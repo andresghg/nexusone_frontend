@@ -6,12 +6,16 @@ import type { DashboardSummary } from '@/features/reports/types/report'
 import { compareToYesterday, plural } from '@/features/reports/utils/dashboardText'
 import { longDate } from '@/features/reports/utils/reportFormat'
 import { cn } from '@/lib/utils'
+import type { AgendaToday } from '@/features/agenda/types/agenda'
+import { AgendaTodayCard } from '../components/AgendaTodayCard'
+import { BestSellersCard } from '../components/BestSellersCard'
 
 type Props = {
   summary: DashboardSummary
   basePath: string // /dashboard/<slug>: de aquí salen los enlaces
   inventory: { activeProducts: number; lowStock: number } | null // null: sin permiso de inventario
   canViewReports: boolean
+  agenda?: AgendaToday | null // null o sin dato: sin permiso de agenda
 }
 
 const linkClass =
@@ -19,7 +23,7 @@ const linkClass =
 const arrow = 'size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5'
 
 /** Panel de inicio: cómo va el día y qué requiere atención, con las cifras reales de la empresa. */
-export default function DashboardPage({ summary, basePath, inventory, canViewReports }: Props) {
+export default function DashboardPage({ summary, basePath, inventory, canViewReports, agenda = null }: Props) {
   const { display } = summary
   const money = (value: number) =>
     formatMoney(value, { currency: display.currency, locale: display.locale, decimals: display.currencyDecimals })
@@ -91,6 +95,14 @@ export default function DashboardPage({ summary, basePath, inventory, canViewRep
           </li>
         ))}
       </ul>
+
+      <div className={cn('grid gap-4', agenda && 'lg:grid-cols-2')}>
+        <BestSellersCard
+          summary={summary}
+          reportHref={canViewReports ? `${basePath}/finanzas/reportes?tab=productos` : null}
+        />
+        {agenda && <AgendaTodayCard agenda={agenda} href={`${basePath}/gestion/agenda`} />}
+      </div>
 
       <Card>
         <CardHeader>

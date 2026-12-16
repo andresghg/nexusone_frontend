@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReportsQuery } from '../utils/reportParams'
-import { display, paymentsReport, productsReport, receivablesReport, salesReport } from './fixtures.test-util'
+import { agendaReport, display, paymentsReport, productsReport, receivablesReport, salesReport } from './fixtures.test-util'
 import type { ReportData } from '../types/report'
 import { ReportsView } from './ReportsView'
 
@@ -17,8 +17,8 @@ vi.mock('next/navigation', () => ({
 const PATH = '/dashboard/acme/finanzas/reportes'
 const base: ReportsQuery = { tab: 'ventas', period: 'mes', from: '', to: '', rank: 'importe' }
 
-type Over = { query?: Partial<ReportsQuery>; data?: ReportData; range?: { from: string; to: string } }
-const setup = ({ query = {}, data, range = { from: '2026-11-01', to: '2026-11-23' } }: Over = {}) => {
+type Over = { query?: Partial<ReportsQuery>; data?: ReportData; range?: { from: string; to: string }; canViewAgenda?: boolean }
+const setup = ({ query = {}, data, range = { from: '2026-11-01', to: '2026-11-23' }, canViewAgenda }: Over = {}) => {
   const q = { ...base, ...query }
   const content: ReportData =
     data ??
@@ -28,9 +28,11 @@ const setup = ({ query = {}, data, range = { from: '2026-11-01', to: '2026-11-23
         ? { tab: 'cobros', report: paymentsReport() }
         : q.tab === 'cobrar'
           ? { tab: 'cobrar', report: receivablesReport() }
-          : { tab: 'ventas', report: salesReport() })
+          : q.tab === 'agenda'
+            ? { tab: 'agenda', report: agendaReport() }
+            : { tab: 'ventas', report: salesReport() })
   const user = userEvent.setup({ pointerEventsCheck: 0, delay: null })
-  render(<ReportsView query={q} range={range} today="2026-11-23" display={display} data={content} companyName="Acme SpA" print={print} />)
+  render(<ReportsView query={q} range={range} today="2026-11-23" display={display} data={content} companyName="Acme SpA" canViewAgenda={canViewAgenda} print={print} />)
   return { user }
 }
 const tab = (name: string) => screen.getByRole('tab', { name })
@@ -289,3 +291,37 @@ describe('ReportsView · exportar', () => {
     expect((screen.getByRole('button', { name: 'Exportar' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+describe('ReportsView · pestaña Agenda', () => {
+  it('sin permiso de agenda la pestaña no se ofrece', () => {
+    setup({ canViewAgenda: false })
+    expect(screen.queryByRole('tab', { name: 'Agenda' })).toBeNull()
+    expect(screen.getByText(/Ventas, productos, cobros y cuentas por cobrar/)).toBeTruthy()
+  })
+
+  it('con permiso de agenda aparece al final y la descripción la menciona', () => {
+    setup({ canViewAgenda: true })
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Ventas', 'Productos', 'Cobros', 'Por cobrar', 'Agenda'])
+    expect(screen.getByText(/Ventas, productos, cobros, agenda y cuentas por cobrar/)).toBeTruthy()
+  })
+
+  it('al elegirla navega a ?tab=agenda', async () => {
+    const { user } = setup({ canViewAgenda: true })
+    await user.click(tab('Agenda'))
+    expect(push).toHaveBeenCalledWith(`${PATH}?tab=agenda`)
+  })
+
+  it('muestra el reporte de agenda con el selector de período (las citas dependen de las fechas)', () => {
+    setup({ query: { tab: 'agenda' }, canViewAgenda: true })
+    expect(tab('Agenda').getAttribute('aria-selected')).toBe('true')
+    expect(period()).toBeTruthy()
+    expect(screen.getByText('Estado de las citas')).toBeTruthy()
+  })
+
+  it('si llegan por la URL sin permiso, ven el aviso y no el reporte', () => {
+    setup({ query: { tab: 'agenda' }, data: { tab: 'agenda', error: 'No tienes permisos para ver la agenda' }, canViewAgenda: false })
+    expect(screen.getByRole('alert').textContent).toContain('No tienes permisos para ver la agenda')
+    expect(screen.queryByText('Estado de las citas')).toBeNull()
+  })
+})
+

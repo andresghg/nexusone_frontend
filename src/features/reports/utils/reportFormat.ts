@@ -52,3 +52,13 @@ export const percentOf = (part: number, whole: number) => (whole > 0 ? Math.roun
 /** "lunes, 23 de noviembre": el día en palabras, para el encabezado del panel. */
 export const longDate = (value: string, locale: string) =>
   capitalize(format(locale, { weekday: 'long', day: 'numeric', month: 'long' }, toDate(value)))
+
+/** "Lunes" … "Domingo" (1 = lunes … 7 = domingo) en el idioma de la empresa. */
+export function weekdayName(weekday: number, locale: string): string {
+  // 2026-11-23 es lunes: sirve de punto de partida para cualquier día de la semana
+  return capitalize(format(locale, { weekday: 'long' }, new Date(Date.UTC(2026, 10, 22 + weekday))))
+}
+
+/** "09:00": una hora del día (0–23). */
+export const hourLabel = (hour: number) => `${String(hour).padStart(2, '0')}:00`
+

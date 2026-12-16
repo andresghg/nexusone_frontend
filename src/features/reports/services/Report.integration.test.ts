@@ -361,6 +361,137 @@ describe.skipIf(!hasPglite)('Reportes contra Postgres real', () => {
       }
     })
 
+    describe('contexto del ranking', () => {
+      const full = async (org: string, from: string, to: string, extra: { rank?: 'revenue' | 'quantity'; limit?: number } = {}) => {
+        const result = await reports().topProducts(userId, org, { from, to, ...extra })
+        if (!('report' in result)) throw new Error(result.error)
+        return result.report
+      }
+
+      it('la participación y el resumen cuentan TODO lo vendido, aunque la lista esté recortada', async () => {
+        const { org } = await scenario()
+        const report = await full(org, '2026-11-20', '2026-11-23', { limit: 1 })
+        // Cola 4.760 + Agua 4.000 = 8.760 (el flete quedó totalmente acreditado y no cuenta)
+        expect(report.summary).toMatchObject({ products: 2, total: 8760 })
+        expect(report.products).toHaveLength(1)
+        expect(report.products[0]).toMatchObject({ description: 'Cola', share: 54.3, averagePrice: 1190 })
+      })
+
+      it('compara con el período anterior de igual duración, producto por producto', async () => {
+        const { org } = await scenario()
+        at('2026-11-18T15:00:00Z') // dentro del período anterior (16 al 19 de noviembre)
+        await issue(org, [productLine((await q<{ id: string }>(`select id from products where organization_id=$1 and name='Cola'`, [org]))[0].id, 1)])
+        const report = await full(org, '2026-11-20', '2026-11-23')
+
+        expect(report.previousRange).toEqual({ from: '2026-11-16', to: '2026-11-19' })
+        const byName = Object.fromEntries(report.products.map((p) => [p.description, p]))
+        expect(byName.Cola).toMatchObject({ previousQuantity: 1, previousTotal: 1190 })
+        expect(byName.Agua).toMatchObject({ previousQuantity: 0, previousTotal: 0 })
+        expect(report.summary.previousTotal).toBe(1190)
+      })
+
+      it('lo vendido antes y devuelto después también se compara neto, y un concepto libre se cruza por su descripción', async () => {
+        const org = await newOrg()
+        at('2026-11-12T15:00:00Z')
+        const antes = await issue(org, [freeLine('Flete', 1000, 3)] as never)
+        at('2026-11-14T15:00:00Z')
+        await credit(org, antes, [{ itemId: await itemOf(antes), quantity: 1 }]) // queda 2 vendidos netos
+        at('2026-11-20T15:00:00Z')
+        await issue(org, [freeLine('Flete', 1000, 4)] as never)
+
+        const report = await full(org, '2026-11-20', '2026-11-23')
+        expect(report.previousRange).toEqual({ from: '2026-11-16', to: '2026-11-19' })
+        expect(report.products[0]).toMatchObject({ description: 'Flete', quantity: 4, previousQuantity: 0 }) // la venta y la nota son del 12 y 14: fuera del período anterior
+        const wider = await full(org, '2026-11-14', '2026-11-20')
+        expect(wider.products[0]).toMatchObject({ description: 'Flete', quantity: 4 - 1, previousQuantity: 3 })
+      })
+
+      it('sin ventas en ninguno de los dos períodos todo queda en cero', async () => {
+        const org = await newOrg()
+        const report = await full(org, '2026-11-20', '2026-11-23')
+        expect(report.products).toEqual([])
+        expect(report.summary).toEqual({ products: 0, total: 0, previousTotal: 0 })
+      })
+    })
+
+    describe('con stock y sin ventas', () => {
+      const unsoldOf = async (org: string, from: string, to: string) => {
+        const result = await reports().topProducts(userId, org, { from, to })
+        if (!('report' in result)) throw new Error(result.error)
+        return result.report.unsold
+      }
+      const setCost = (id: string, cost: number) => q(`update products set cost=$2 where id=$1`, [id, cost])
+
+      async function stocked() {
+        const org = await newOrg()
+        const cola = await newProduct(org, 'Cola', 1190) // se vende en el período
+        const agua = await newProduct(org, 'Agua', 400) // 1.000 en stock × 100 = 100.000
+        const pan = await newProduct(org, 'Pan', 900, 10) // 10 × 3.000 = 30.000
+        const te = await newProduct(org, 'Te', 700, 20) // se vendió antes del período: 20 × 500 = 10.000
+        const viejo = await newProduct(org, 'Viejo', 100, 50) // inactivo
+        const servicio = await newProduct(org, 'Servicio', 100, 50) // sin control de stock
+        const vacio = await newProduct(org, 'Vacio', 100) // sin existencias
+        await setCost(agua, 100)
+        await setCost(pan, 3000)
+        await setCost(te, 500)
+        await setCost(viejo, 5000)
+        await setCost(servicio, 5000)
+        await setCost(vacio, 5000)
+        await q(`update products set active=false where id=$1`, [viejo])
+        await q(`update products set track_stock=false where id=$1`, [servicio])
+        await q(`insert into stock_movements(organization_id, product_id, type, delta) values ($1,$2,'out',-1000)`, [org, vacio])
+        at('2026-11-18T15:00:00Z')
+        await issue(org, [productLine(te, 1)])
+        at('2026-11-21T15:00:00Z')
+        await issue(org, [productLine(cola, 1)])
+        return { org, cola, agua, pan, te }
+      }
+
+      it('trae los activos con control de stock y existencias que no se vendieron, de mayor a menor valor en bodega', async () => {
+        const { org } = await stocked()
+        const unsold = await unsoldOf(org, '2026-11-20', '2026-11-23')
+        expect(unsold.map((p) => [p.name, p.stock, p.stockValue])).toEqual([
+          ['Agua', 1000, 100000],
+          ['Pan', 10, 30000],
+          ['Te', 19, 9500], // se vendió 1 el 18 (fuera del período): quedan 19 × 500
+        ])
+        expect(unsold[0]).toMatchObject({ sku: 'SKU-AGUA', unit: 'un' })
+      })
+
+      it('lo que sí se vendió en el período no aparece, y al ampliar el período deja de aparecer también lo vendido antes', async () => {
+        const { org } = await stocked()
+        expect((await unsoldOf(org, '2026-11-20', '2026-11-23')).some((p) => p.name === 'Cola')).toBe(false)
+        expect((await unsoldOf(org, '2026-11-17', '2026-11-23')).map((p) => p.name)).toEqual(['Agua', 'Pan'])
+      })
+
+      it('una nota de crédito no cuenta como venta: un producto que solo tiene devoluciones sigue sin ventas', async () => {
+        const org = await newOrg()
+        const cola = await newProduct(org, 'Cola', 1190)
+        await q(`update products set cost=100 where id=$1`, [cola])
+        at('2026-11-10T15:00:00Z')
+        const antes = await issue(org, [productLine(cola, 2)])
+        at('2026-11-21T15:00:00Z')
+        await credit(org, antes, [{ itemId: await itemOf(antes), quantity: 1 }]) // devolución dentro del período, venta fuera
+        expect((await unsoldOf(org, '2026-11-20', '2026-11-23')).map((p) => p.name)).toEqual(['Cola'])
+      })
+
+      it('respeta la zona horaria de la empresa: una venta de las 23:30 locales cuenta en su día', async () => {
+        const org = await newOrg()
+        const cola = await newProduct(org, 'Cola', 1190)
+        at('2026-11-21T02:30:00Z') // 23:30 del 20 de noviembre en Santiago
+        await issue(org, [productLine(cola, 1)])
+        expect(await unsoldOf(org, '2026-11-20', '2026-11-20')).toEqual([])
+        expect((await unsoldOf(org, '2026-11-21', '2026-11-21')).map((p) => p.name)).toEqual(['Cola'])
+      })
+
+      it('no mezcla empresas', async () => {
+        const a = await newOrg()
+        const b = await newOrg()
+        await newProduct(a, 'Solo A', 100)
+        expect((await unsoldOf(b, '2026-11-20', '2026-11-23')).map((p) => p.name)).toEqual([])
+      })
+    })
+
     it('no mezcla empresas', async () => {
       const a = await newOrg()
       const b = await newOrg()
@@ -371,6 +502,115 @@ describe.skipIf(!hasPglite)('Reportes contra Postgres real', () => {
       await issue(b, [productLine(colaB, 7)])
       expect((await top(a, '2026-11-20', '2026-11-20'))[0].quantity).toBe(1)
       expect((await top(b, '2026-11-20', '2026-11-20'))[0].quantity).toBe(7)
+    })
+  })
+
+  describe('agenda', () => {
+    const WITH_AGENDA = [...ALL, 'gestion.agenda.read']
+    const range = { from: '2026-11-20', to: '2026-11-23' }
+    const newResource = async (org: string, name: string, active = true) =>
+      (await q<{ id: string }>(`insert into agenda_resources(organization_id, name, active) values ($1,$2,$3) returning id`, [org, name, active]))[0].id
+    const appt = (org: string, startsAt: string, minutes: number, status = 'completed', resourceId: string | null = null) =>
+      q(
+        `insert into appointments(organization_id, title, starts_at, ends_at, status, resource_id)
+         values ($1, 'Cita', $2::timestamptz, $2::timestamptz + ($3 || ' minutes')::interval, $4, $5)`,
+        [org, startsAt, String(minutes), status, resourceId],
+      )
+    const agendaOf = async (org: string, input = range, permissions = WITH_AGENDA) => {
+      const result = await reports(permissions).agenda(userId, org, input)
+      if (!('report' in result)) throw new Error(result.error)
+      return result.report
+    }
+
+    // Santiago está en UTC−3 en noviembre: 12:00Z = 09:00 locales
+    async function week() {
+      const org = await newOrg()
+      const ana = await newResource(org, 'Ana')
+      const beto = await newResource(org, 'Beto')
+      await appt(org, '2026-11-20T12:00:00Z', 60, 'completed', ana) // vie 20, 09:00
+      await appt(org, '2026-11-20T13:00:00Z', 30, 'completed', ana) // vie 20, 10:00
+      await appt(org, '2026-11-20T18:00:00Z', 30, 'no_show', beto) // vie 20, 15:00
+      await appt(org, '2026-11-21T02:30:00Z', 30, 'completed') // 23:30 del vie 20 (ya es sábado en UTC)
+      await appt(org, '2026-11-21T14:00:00Z', 30, 'canceled', ana) // sáb 21, 11:00
+      await appt(org, '2026-11-22T13:00:00Z', 60, 'scheduled') // dom 22, 10:00
+      await appt(org, '2026-11-19T15:00:00Z', 30) // fuera: antes del rango
+      await appt(org, '2026-11-24T15:00:00Z', 30, 'scheduled') // fuera: después del rango
+      await appt(await newOrg(), '2026-11-20T12:00:00Z', 30) // otra empresa
+      return { org, ana, beto }
+    }
+
+    it('cuenta las citas por estado, con la asistencia y el tiempo agendado', async () => {
+      const { org } = await week()
+      const { totals } = await agendaOf(org)
+      expect(totals).toMatchObject({ total: 6, completed: 3, noShow: 1, canceled: 1, scheduled: 1 })
+      expect(totals.attendanceRate).toBe(75) // 3 atendidas de 4 cerradas
+      expect(totals.cancellationRate).toBe(16.7) // 1 de 6
+      expect(totals.bookedMinutes).toBe(60 + 30 + 30 + 30 + 60) // sin la cancelada
+      expect(totals.completedMinutes).toBe(60 + 30 + 30)
+    })
+
+    it('cuenta cada cita en el día LOCAL en que empieza: la de las 23:30 va al viernes, no al sábado', async () => {
+      const { org } = await week()
+      const { points } = await agendaOf(org)
+      expect(points.map((p) => [p.bucket, p.total])).toEqual([['2026-11-20', 4], ['2026-11-21', 1], ['2026-11-22', 1], ['2026-11-23', 0]])
+      expect(points[0]).toMatchObject({ completed: 3, noShow: 1 })
+    })
+
+    it('respeta la zona horaria de la empresa', async () => {
+      const org = await newOrg('Asia/Tokyo')
+      await appt(org, '2026-11-20T20:00:00Z', 30) // 05:00 del sábado 21 en Tokio
+      expect((await agendaOf(org, { from: '2026-11-20', to: '2026-11-20' })).totals.total).toBe(0)
+      expect((await agendaOf(org, { from: '2026-11-21', to: '2026-11-21' })).totals.total).toBe(1)
+    })
+
+    it('agrupa por profesional: los que no tienen y los desactivados también aparecen, más citas primero', async () => {
+      const { org } = await week()
+      const carla = await newResource(org, 'Carla', false) // desactivada: sigue en el historial
+      await appt(org, '2026-11-23T12:00:00Z', 30, 'completed', carla)
+      const { resources } = await agendaOf(org)
+      expect(resources.map((r) => [r.name, r.total])).toEqual([['Ana', 3], ['Sin profesional', 2], ['Beto', 1], ['Carla', 1]])
+      expect(resources[0]).toMatchObject({ completed: 2, canceled: 1, bookedMinutes: 90, attendanceRate: 100 })
+      expect(resources[1]).toMatchObject({ resourceId: null, completed: 1, scheduled: 1, attendanceRate: 100 })
+      expect(resources[2]).toMatchObject({ noShow: 1, attendanceRate: 0 })
+    })
+
+    it('los días de la semana y las horas no cuentan las canceladas y usan la hora local', async () => {
+      const { org } = await week()
+      const { weekdays, hours } = await agendaOf(org)
+      expect(weekdays.map((d) => d.appointments)).toEqual([0, 0, 0, 0, 4, 0, 1]) // vie 4 (la de las 23:30 incluida), dom 1; sáb solo tenía una cancelada
+      expect(hours).toEqual([{ hour: 9, appointments: 1 }, { hour: 10, appointments: 2 }, { hour: 15, appointments: 1 }, { hour: 23, appointments: 1 }])
+    })
+
+    it('en rangos largos agrupa por mes', async () => {
+      const org = await newOrg()
+      await appt(org, '2026-09-10T15:00:00Z', 30)
+      await appt(org, '2026-11-10T15:00:00Z', 30)
+      const report = await agendaOf(org, { from: '2026-01-01', to: '2026-11-23' })
+      expect(report.granularity).toBe('month')
+      expect(report.points.find((p) => p.bucket === '2026-09')?.total).toBe(1)
+      expect(report.points.find((p) => p.bucket === '2026-11')?.total).toBe(1)
+      expect(report.points).toHaveLength(11)
+    })
+
+    it('sin citas todo queda en cero y sin porcentaje de asistencia', async () => {
+      const report = await agendaOf(await newOrg())
+      expect(report.totals).toMatchObject({ total: 0, attendanceRate: null, cancellationRate: 0, bookedMinutes: 0 })
+      expect(report.resources).toEqual([])
+      expect(report.hours).toEqual([])
+      expect(report.weekdays).toHaveLength(7)
+    })
+
+    it('no mezcla empresas', async () => {
+      const { org } = await week()
+      const other = await newOrg()
+      expect((await agendaOf(other)).totals.total).toBe(0)
+      expect((await agendaOf(org)).totals.total).toBe(6)
+    })
+
+    it('exige poder ver los reportes y también la agenda', async () => {
+      const { org } = await week()
+      expect(await reports(ALL).agenda(userId, org, range)).toEqual({ error: 'No tienes permisos para ver la agenda' })
+      expect(await reports(['gestion.agenda.read']).agenda(userId, org, range)).toEqual({ error: 'No tienes permisos para ver los reportes' })
     })
   })
 
@@ -675,6 +915,23 @@ describe.skipIf(!hasPglite)('Reportes contra Postgres real', () => {
       })
     })
 
+    it('trae los 5 más vendidos del mes por importe, netos de devoluciones, sin contar el mes anterior', async () => {
+      const org = await newOrg()
+      const names = ['Uno', 'Dos', 'Tres', 'Cuatro', 'Cinco', 'Seis']
+      const ids: string[] = []
+      for (const [index, name] of names.entries()) ids.push(await newProduct(org, name, 1000 * (index + 1)))
+      at('2026-10-30T15:00:00Z')
+      await issue(org, [productLine(ids[0], 50)]) // mes anterior: no cuenta
+      at('2026-11-05T15:00:00Z')
+      const sale = await issue(org, ids.map((id) => productLine(id, 1))) // Uno 1.000 … Seis 6.000 (precio × cantidad, sin impuesto)
+      at('2026-11-23T15:00:00Z')
+      await credit(org, sale, [{ itemId: await itemOf(sale, 6), quantity: 1 }]) // Seis queda en 0: no es "vendido"
+
+      const summary = await reports(['pos.facturacion.read']).dashboard(userId, org)
+      expect(summary?.bestSellers.map((p) => p.description)).toEqual(['Cinco', 'Cuatro', 'Tres', 'Dos', 'Uno'])
+      expect(summary?.bestSellers[0]).toMatchObject({ quantity: 1, unit: 'un' })
+    })
+
     it('sin ventas todo en cero', async () => {
       const org = await newOrg()
       at('2026-11-23T15:00:00Z')
@@ -732,7 +989,8 @@ describe.skipIf(!hasPglite)('Reportes contra Postgres real', () => {
       at('2026-11-23T15:00:00Z')
       const { book } = await exported(org, { tab: 'productos', periodo: 'personalizado', desde: '2026-11-20', hasta: '2026-11-23' })
       const sheet = book.getWorksheet('Productos')!
-      expect(sheet.getRow(rowWith(sheet, 'N°').number + 1).values).toEqual([undefined, 1, 'Cola', 'SKU-COLA', 'un', 2, 2380, 2000])
+      // 2 vendidas netas = 100 % de lo vendido, precio medio 1.190, nada vendido antes → "Nuevo"
+      expect(sheet.getRow(rowWith(sheet, 'N°').number + 1).values).toEqual([undefined, 1, 'Cola', 'SKU-COLA', 'un', 2, 2380, 2000, 1, 1190, 0, 'Nuevo'])
     })
 
     it('por cobrar descargado cuadra con las deudas reales', async () => {

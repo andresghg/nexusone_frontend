@@ -11,6 +11,12 @@ export function rangeDays({ from, to }: DateRange): number {
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000) + 1
 }
 
+/** El período inmediatamente anterior, con los mismos días de duración (para comparar). */
+export function previousRange(range: DateRange): DateRange {
+  const days = rangeDays(range)
+  return { from: addDays(range.from, -days), to: addDays(range.from, -1) }
+}
+
 /** Error legible del rango pedido, o null si es válido. */
 export function rangeError({ from, to }: DateRange): string | null {
   if (!isValidDate(from) || !isValidDate(to)) return 'Las fechas deben ser reales, en formato AAAA-MM-DD'

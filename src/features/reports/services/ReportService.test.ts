@@ -5,7 +5,7 @@ import type { IBillingSettingsRepository } from '@/features/billing/services/Bil
 import { DEFAULT_BILLING_SETTINGS, type BillingSettings } from '@/features/billing/types/billing'
 import type { AgingRow, Debtor, SalesBucketRow, TopProduct } from '../types/report'
 import { ReportService, TOP_PRODUCTS_DEFAULT, TOP_PRODUCTS_MAX } from './ReportService'
-import type { IReportRepository, PaymentMethodTotals } from './ReportRepository'
+import type { AgendaBucketRow, AgendaResourceStatusRow, IReportRepository, PaymentMethodTotals, ProductSalesSummary, ProductSold, UnsoldRow } from './ReportRepository'
 
 const ORG = 'org-1'
 const OTHER_ORG = 'org-2'
@@ -26,6 +26,14 @@ function setup({
   buckets = [] as SalesBucketRow[],
   collected = 0,
   products = [] as TopProduct[],
+  summary = { products: 0, quantity: 0, total: 0 } as ProductSalesSummary,
+  previousSummary = { products: 0, quantity: 0, total: 0 } as ProductSalesSummary,
+  sold = [] as ProductSold[],
+  unsold = [] as UnsoldRow[],
+  agendaBuckets = [] as AgendaBucketRow[],
+  agendaResources = [] as AgendaResourceStatusRow[],
+  agendaWeekdays = [] as { weekday: number; appointments: number }[],
+  agendaHours = [] as { hour: number; appointments: number }[],
   paymentRows = [] as PaymentMethodTotals[],
   receivables = { aging: aging(), debtors: [] as Debtor[] },
 } = {}) {
@@ -33,6 +41,14 @@ function setup({
     salesBuckets: vi.fn().mockResolvedValue(buckets),
     collected: vi.fn().mockResolvedValue(collected),
     topProducts: vi.fn().mockResolvedValue(products),
+    // Primera llamada: el período pedido; segunda: el período anterior
+    productSummary: vi.fn().mockResolvedValueOnce(summary).mockResolvedValue(previousSummary),
+    productsSold: vi.fn().mockResolvedValue(sold),
+    unsoldProducts: vi.fn().mockResolvedValue(unsold),
+    agendaBuckets: vi.fn().mockResolvedValue(agendaBuckets),
+    agendaByResource: vi.fn().mockResolvedValue(agendaResources),
+    agendaByWeekday: vi.fn().mockResolvedValue(agendaWeekdays),
+    agendaByHour: vi.fn().mockResolvedValue(agendaHours),
     paymentsByMethod: vi.fn().mockResolvedValue(paymentRows),
     receivables: vi.fn().mockResolvedValue(receivables),
   } satisfies IReportRepository
@@ -174,7 +190,64 @@ describe('ReportService.topProducts', () => {
   it('devuelve lo que entrega la base con la moneda de la empresa', async () => {
     const products: TopProduct[] = [{ productId: 'p1', sku: 'COLA', description: 'Cola', unit: 'un', quantity: 3, total: 3570, net: 3000 }]
     const result = await setup({ products }).service.topProducts('u1', ORG, range)
-    expect(result).toMatchObject({ report: { range, rank: 'revenue', products, display: { currency: 'CLP' } } })
+    expect(result).toMatchObject({ report: { range, rank: 'revenue', display: { currency: 'CLP' } } })
+    expect('report' in result && result.report.products[0]).toMatchObject(products[0])
+  })
+
+  describe('comparación y contexto', () => {
+    const cola: TopProduct = { productId: 'p1', sku: 'COLA', description: 'Cola', unit: 'un', quantity: 3, total: 3570, net: 3000 }
+    const flete: TopProduct = { productId: null, sku: null, description: 'Flete', unit: 'un', quantity: 1, total: 1000, net: 840 }
+    const run = async (options: Parameters<typeof setup>[0] = {}) => {
+      const ctx = setup({ products: [cola, flete], ...options })
+      const result = await ctx.service.topProducts('u1', ORG, range)
+      if (!('report' in result)) throw new Error(result.error)
+      return { ...ctx, report: result.report }
+    }
+
+    it('calcula la participación de cada uno sobre TODO lo vendido, no solo sobre la lista', async () => {
+      const { report } = await run({ summary: { products: 8, quantity: 40, total: 17_850 } })
+      expect(report.products.map((p) => p.share)).toEqual([20, 5.6])
+      expect(report.summary).toEqual({ products: 8, total: 17_850, previousTotal: 0 })
+    })
+
+    it('calcula el precio medio con los decimales de la moneda', async () => {
+      const { report } = await run({ settings: usd, products: [{ ...cola, quantity: 3, total: 10 }] })
+      expect(report.products[0].averagePrice).toBe(3.33)
+    })
+
+    it('pide el período anterior de igual duración y lo cruza por producto (o por descripción si es libre)', async () => {
+      const { repo, report } = await run({
+        previousSummary: { products: 4, quantity: 9, total: 3_000 },
+        sold: [
+          { key: 'p1', quantity: 2, total: 2380 },
+          { key: 'd:Flete', quantity: 1, total: 800 },
+        ],
+      })
+      const previous = { from: '2026-10-09', to: '2026-10-31' } // 23 días antes del 1 de noviembre
+      expect(report.previousRange).toEqual(previous)
+      expect(repo.productsSold).toHaveBeenCalledWith(ORG, previous, 'America/Santiago', ['p1', 'd:Flete'])
+      expect(repo.productSummary).toHaveBeenNthCalledWith(2, ORG, previous, 'America/Santiago')
+      expect(report.products.map((p) => [p.previousQuantity, p.previousTotal])).toEqual([[2, 2380], [1, 800]])
+      expect(report.summary.previousTotal).toBe(3_000)
+    })
+
+    it('lo que no se vendía antes queda en cero', async () => {
+      const { report } = await run({ sold: [] })
+      expect(report.products.map((p) => [p.previousQuantity, p.previousTotal])).toEqual([[0, 0], [0, 0]])
+    })
+
+    it('trae los productos con stock sin ventas con su valor en bodega (stock × costo)', async () => {
+      const { repo, report } = await run({
+        unsold: [{ productId: 'p9', sku: 'VINO', name: 'Vino', unit: 'un', stock: 24, cost: 4000.5 }],
+      })
+      expect(repo.unsoldProducts).toHaveBeenCalledWith(ORG, range, 'America/Santiago', 10)
+      expect(report.unsold).toEqual([{ productId: 'p9', sku: 'VINO', name: 'Vino', unit: 'un', stock: 24, stockValue: 96012 }])
+    })
+
+    it('sin productos no consulta el período anterior de nada', async () => {
+      const { repo } = await run({ products: [] })
+      expect(repo.productsSold).toHaveBeenCalledWith(ORG, expect.anything(), 'America/Santiago', [])
+    })
   })
 })
 
@@ -304,6 +377,17 @@ describe('ReportService.dashboard', () => {
     })
   })
 
+  it('trae los 5 productos más vendidos del mes en curso, por importe', async () => {
+    const products: TopProduct[] = [
+      { productId: 'p1', sku: 'COLA', description: 'Cola', unit: 'un', quantity: 3, total: 3570, net: 3000 },
+    ]
+    const { repo, service } = setup({ products })
+    const summary = await service.dashboard('u1', ORG)
+
+    expect(repo.topProducts).toHaveBeenCalledWith(ORG, { from: '2026-11-01', to: '2026-11-23' }, 'America/Santiago', 'revenue', 5)
+    expect(summary?.bestSellers).toEqual(products)
+  })
+
   it('a comienzos de mes la semana cruza el mes anterior pero el mes solo cuenta el actual', async () => {
     // Martes 3 de noviembre: semana = 28 oct .. 3 nov, mes = 1..3 nov
     const buckets = [
@@ -359,3 +443,65 @@ describe('ReportService.context', () => {
     expect(await setup().service.context('u1', OTHER_ORG)).toBeNull()
   })
 })
+
+describe('ReportService.agenda', () => {
+  const range = { from: '2026-11-01', to: '2026-11-23' }
+  const GRANTED = ['finanzas.reportes.read', 'gestion.agenda.read'] as Permission[]
+  const run = async (options: Parameters<typeof setup>[0] = {}, input = range) => {
+    const ctx = setup({ granted: GRANTED, ...options })
+    const result = await ctx.service.agenda('u1', ORG, input)
+    return { ...ctx, result }
+  }
+
+  it('exige poder ver los reportes Y la agenda', async () => {
+    expect((await run({ granted: ['gestion.agenda.read'] })).result).toEqual({ error: 'No tienes permisos para ver los reportes' })
+    expect((await run({ granted: ['finanzas.reportes.read'] })).result).toEqual({ error: 'No tienes permisos para ver la agenda' })
+    const { repo } = await run({ granted: ['finanzas.reportes.read'] })
+    expect(repo.agendaBuckets).not.toHaveBeenCalled()
+  })
+
+  it('otra empresa no ve nada', async () => {
+    const { service, repo } = setup({ granted: GRANTED })
+    expect(await service.agenda('u1', OTHER_ORG, range)).toEqual({ error: 'No tienes permisos para ver los reportes' })
+    expect(repo.agendaBuckets).not.toHaveBeenCalled()
+  })
+
+  it('valida el rango antes de consultar', async () => {
+    const { result, repo } = await run({}, { from: '2026-12-01', to: '2026-11-01' })
+    expect(result).toEqual({ error: 'La fecha de inicio no puede ser posterior a la de término' })
+    expect(repo.agendaBuckets).not.toHaveBeenCalled()
+  })
+
+  it('consulta los cuatro cortes con la zona horaria de la empresa y el agrupado del período', async () => {
+    const { repo } = await run({ settings: usd })
+    expect(repo.agendaBuckets).toHaveBeenCalledWith(ORG, range, 'America/New_York', 'day')
+    expect(repo.agendaByResource).toHaveBeenCalledWith(ORG, range, 'America/New_York')
+    expect(repo.agendaByWeekday).toHaveBeenCalledWith(ORG, range, 'America/New_York')
+    expect(repo.agendaByHour).toHaveBeenCalledWith(ORG, range, 'America/New_York')
+  })
+
+  it('en rangos largos agrupa por mes', async () => {
+    const { repo, result } = await run({}, { from: '2026-01-01', to: '2026-11-23' })
+    expect(repo.agendaBuckets).toHaveBeenCalledWith(ORG, { from: '2026-01-01', to: '2026-11-23' }, 'America/Santiago', 'month')
+    expect(result).toMatchObject({ report: { granularity: 'month' } })
+  })
+
+  it('arma el reporte con lo que entrega la base', async () => {
+    const { result } = await run({
+      agendaBuckets: [
+        { bucket: '2026-11-20', status: 'completed', appointments: 3, minutes: 90 },
+        { bucket: '2026-11-21', status: 'no_show', appointments: 1, minutes: 30 },
+      ],
+      agendaResources: [{ resourceId: 'r1', name: 'Ana', status: 'completed', appointments: 3, minutes: 90 }],
+      agendaWeekdays: [{ weekday: 5, appointments: 3 }],
+      agendaHours: [{ hour: 10, appointments: 3 }],
+    })
+    if (!('report' in result)) throw new Error(result.error)
+    expect(result.report.totals).toMatchObject({ total: 4, completed: 3, noShow: 1, attendanceRate: 75 })
+    expect(result.report.resources[0]).toMatchObject({ name: 'Ana', total: 3 })
+    expect(result.report.weekdays[4]).toEqual({ weekday: 5, appointments: 3 })
+    expect(result.report.hours).toEqual([{ hour: 10, appointments: 3 }])
+    expect(result.report.display).toMatchObject({ currency: 'CLP', timezone: 'America/Santiago' })
+  })
+})
+

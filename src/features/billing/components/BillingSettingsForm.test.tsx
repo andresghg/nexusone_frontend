@@ -27,6 +27,13 @@ const replace = async (user: ReturnType<typeof userEvent.setup>, label: string, 
   await user.clear(field(label))
   if (value) await user.type(field(label), value)
 }
+// Moneda y zona horaria son desplegables con buscador: se abre, se (busca y) elige la opción
+const trigger = (label: string) => screen.getByRole('combobox', { name: label })
+const pick = async (user: ReturnType<typeof userEvent.setup>, label: string, option: RegExp | string, search?: string) => {
+  await user.click(trigger(label))
+  if (search) await user.type(await screen.findByRole('combobox', { name: /Buscar/ }), search)
+  await user.click(await screen.findByRole('option', { name: option }))
+}
 const saveButton = () => screen.getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement
 const discardButton = () => screen.getByRole('button', { name: 'Descartar' }) as HTMLButtonElement
 const preview = () => within(screen.getByRole('group', { name: 'Ejemplo con esta configuración' }))
@@ -43,9 +50,9 @@ afterEach(cleanup)
 describe('BillingSettingsForm · valores', () => {
   it('muestra la configuración guardada', () => {
     setup()
-    expect(field('Moneda').value).toBe('CLP')
-    expect(field('Idioma y región').value).toBe('es-CL')
-    expect(field('Zona horaria').value).toBe('America/Santiago')
+    expect(trigger('Moneda').textContent).toContain('CLP · Peso chileno')
+    expect(trigger('Idioma y región').textContent).toContain('es-CL · Español (Chile)')
+    expect(trigger('Zona horaria').textContent).toBe('America/Santiago')
     expect(field('Nombre del impuesto').value).toBe('IVA')
     expect(field('Tasa por defecto (%)').value).toBe('19')
     expect(field('Plazo de pago por defecto (días)').value).toBe('0')
@@ -77,7 +84,7 @@ describe('BillingSettingsForm · valores', () => {
     expect(screen.getByText('Para CLP lo habitual es no usar decimales.')).toBeTruthy()
     expect(screen.getByText('Ejemplo: F-000001')).toBeTruthy()
 
-    await replace(user, 'Moneda', 'usd')
+    await pick(user, 'Moneda', /^USD/)
     expect(screen.getByText('Para USD lo habitual es 2 decimales.')).toBeTruthy()
 
     await replace(user, 'Factura', 'fac')
@@ -119,23 +126,17 @@ describe('BillingSettingsForm · ejemplo en vivo', () => {
     expect(preview().getByText(/Completa la moneda, los decimales y la tasa/)).toBeTruthy()
     expect(preview().queryByText('Total a pagar')).toBeNull()
   })
-
-  it('con una moneda a medias no se rompe: muestra el número con el código', async () => {
-    const user = setup()
-    await replace(user, 'Moneda', 'US')
-    expect(preview().getByText('Total a pagar').nextElementSibling?.textContent).toBe('10000 US')
-  })
 })
 
 describe('BillingSettingsForm · guardar', () => {
   it('con un dato inválido muestra el error en el campo y no envía', async () => {
     const user = setup()
-    await replace(user, 'Moneda', '')
+    await replace(user, 'Nombre del impuesto', '')
     await user.click(saveButton())
 
-    const message = await screen.findByText('Usa el código de 3 letras de la moneda (ej. CLP, USD)')
+    const message = await screen.findByText('Indica el nombre del impuesto')
     expect(message.getAttribute('role')).toBe('alert')
-    expect(field('Moneda').getAttribute('aria-invalid')).toBe('true')
+    expect(field('Nombre del impuesto').getAttribute('aria-invalid')).toBe('true')
     expect(save).not.toHaveBeenCalled()
   })
 
@@ -179,7 +180,7 @@ describe('BillingSettingsForm · guardar', () => {
     save.mockResolvedValue({ error: '', success: 'Configuración guardada' })
     const user = setup()
 
-    await replace(user, 'Moneda', 'usd')
+    await pick(user, 'Moneda', /^USD/)
     await user.click(screen.getByRole('combobox', { name: 'Decimales' }))
     await user.click(await screen.findByRole('option', { name: '2 decimales' }))
     await replace(user, 'Tasa por defecto (%)', '10.5')
@@ -203,14 +204,14 @@ describe('BillingSettingsForm · guardar', () => {
     save.mockResolvedValue({ error: '', success: 'Configuración guardada' })
     const user = setup()
 
-    await replace(user, 'Moneda', 'usd')
+    await pick(user, 'Moneda', /^USD/)
     await user.click(saveButton())
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Configuración guardada'))
     expect(refresh).toHaveBeenCalled()
     await waitFor(() => expect(saveButton().disabled).toBe(true))
     expect(screen.getByText('Todo guardado')).toBeTruthy()
-    expect(field('Moneda').value).toBe('USD')
+    expect(trigger('Moneda').textContent).toContain('USD')
   })
 
   it('si el guardado falla avisa y conserva los cambios para reintentar', async () => {
@@ -232,12 +233,138 @@ describe('BillingSettingsForm · guardar', () => {
 describe('BillingSettingsForm · descartar', () => {
   it('restaura los valores guardados', async () => {
     const user = setup()
-    await replace(user, 'Moneda', 'EUR')
+    await pick(user, 'Moneda', /^EUR/)
     await replace(user, 'Nombre del impuesto', 'VAT')
     await user.click(discardButton())
 
-    expect(field('Moneda').value).toBe('CLP')
+    expect(trigger('Moneda').textContent).toContain('CLP')
     expect(field('Nombre del impuesto').value).toBe('IVA')
     expect(saveButton().disabled).toBe(true)
   })
 })
+
+describe('BillingSettingsForm · moneda y zona horaria (listas completas)', () => {
+  const optionNames = () => screen.getAllByRole('option').map((option) => option.textContent ?? '')
+
+  it('al abrir Moneda con una ya elegida muestra TODAS las monedas, no solo la elegida', async () => {
+    const user = setup()
+    await user.click(trigger('Moneda'))
+    await screen.findAllByRole('option')
+
+    const names = optionNames()
+    expect(names.length).toBeGreaterThan(150)
+    // Algunas que no estaban entre las 11 sugerencias de antes
+    for (const code of ['JPY', 'CHF', 'NOK', 'CAD', 'AUD', 'INR', 'ZAR']) {
+      expect(names.some((name) => name.startsWith(`${code} ·`))).toBe(true)
+    }
+    expect(screen.getByText('Más usadas')).toBeTruthy()
+    expect(screen.getByText('Todas las monedas')).toBeTruthy()
+  })
+
+  it('la moneda se busca por código o por nombre, sin importar tildes ni mayúsculas', async () => {
+    const user = setup()
+    await user.click(trigger('Moneda'))
+    await user.type(await screen.findByRole('combobox', { name: /Buscar/ }), 'dolar')
+
+    const names = optionNames()
+    expect(names.some((name) => name.startsWith('USD'))).toBe(true)
+    expect(names.some((name) => name.startsWith('CAD'))).toBe(true)
+    expect(names.some((name) => name.startsWith('EUR'))).toBe(false)
+  })
+
+  it('con una búsqueda sin coincidencias avisa que no hay resultados', async () => {
+    const user = setup()
+    await user.click(trigger('Moneda'))
+    await user.type(await screen.findByRole('combobox', { name: /Buscar/ }), 'xyzxyz')
+    expect(await screen.findByText('No hay monedas con ese nombre.')).toBeTruthy()
+  })
+
+  it('elegir una moneda de la lista la guarda con su código', async () => {
+    save.mockResolvedValue({ error: '', success: 'Configuración guardada' })
+    const user = setup()
+    await pick(user, 'Moneda', /^JPY/, 'yen')
+    expect(screen.queryByRole('option')).toBeNull() // el desplegable se cierra al elegir
+    await user.click(saveButton())
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toMatchObject({ currency: 'JPY' })
+  })
+
+  it('al abrir Zona horaria muestra todas las zonas, agrupadas, con su desfase', async () => {
+    const user = setup()
+    await user.click(trigger('Zona horaria'))
+    await screen.findAllByRole('option')
+
+    const names = optionNames()
+    expect(names.length).toBeGreaterThan(400)
+    for (const zone of ['Asia/Tokyo', 'Europe/Paris', 'Africa/Cairo', 'Pacific/Auckland', 'UTC']) {
+      expect(names.some((name) => name.startsWith(zone))).toBe(true)
+    }
+    expect(names.find((name) => name.startsWith('Asia/Tokyo'))).toContain('GMT+9')
+    expect(screen.getByText('Más usadas')).toBeTruthy()
+    expect(screen.getByText('Asia')).toBeTruthy()
+  })
+
+  it('la zona horaria se busca por ciudad, y elegirla la guarda', async () => {
+    save.mockResolvedValue({ error: '', success: 'Configuración guardada' })
+    const user = setup()
+    await user.click(trigger('Zona horaria'))
+    await user.type(await screen.findByRole('combobox', { name: /Buscar/ }), 'buenos aires')
+
+    const names = optionNames()
+    expect(names.length).toBeLessThan(5) // el filtro descarta el resto de las 400+ zonas
+    expect(names.some((name) => name.startsWith('America/Argentina/Buenos_Aires'))).toBe(true)
+    await user.click(screen.getByRole('option', { name: /^America\/Argentina\/Buenos_Aires/ }))
+    expect(trigger('Zona horaria').textContent).toBe('America/Argentina/Buenos_Aires')
+
+    await user.click(saveButton())
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toMatchObject({ timezone: 'America/Argentina/Buenos_Aires' })
+  })
+
+  it('un valor guardado que ya no figura en la lista se conserva y se ve igual', async () => {
+    const user = setup({ ...structuredClone(DEFAULT_BILLING_SETTINGS), currency: 'CLF', timezone: 'America/Buenos_Aires' })
+    expect(trigger('Moneda').textContent).toBe('CLF')
+    expect(trigger('Zona horaria').textContent).toBe('America/Buenos_Aires')
+
+    await user.click(trigger('Moneda'))
+    const kept = (await screen.findAllByRole('option')).find((option) => option.textContent?.startsWith('CLF'))
+    expect(kept).toBeTruthy()
+  })
+})
+
+describe('BillingSettingsForm · idioma y región', () => {
+  const optionNames = () => screen.getAllByRole('option').map((option) => option.textContent ?? '')
+
+  it('al abrir muestra todos los idiomas y regiones, agrupados, con un ejemplo de número', async () => {
+    const user = setup()
+    await user.click(trigger('Idioma y región'))
+    await screen.findAllByRole('option')
+
+    const names = optionNames()
+    expect(names.length).toBeGreaterThan(60)
+    for (const tag of ['es-MX', 'en-GB', 'pt-BR', 'fr-CA', 'de-DE', 'ja-JP', 'ar-EG']) {
+      expect(names.some((name) => name.startsWith(`${tag} ·`))).toBe(true)
+    }
+    expect(screen.getByText('Más usadas')).toBeTruthy()
+    expect(screen.getByText('Inglés')).toBeTruthy()
+    expect(names.find((name) => name.startsWith('es-CL'))).toContain('1.234,56')
+  })
+
+  it('se busca por idioma o país, sin importar tildes, y elegir guarda el código', async () => {
+    save.mockResolvedValue({ error: '', success: 'Configuración guardada' })
+    const user = setup()
+    await pick(user, 'Idioma y región', /^pt-BR/, 'brasil')
+    expect(trigger('Idioma y región').textContent).toContain('pt-BR')
+
+    await user.click(saveButton())
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toMatchObject({ locale: 'pt-BR' })
+  })
+
+  it('un código válido guardado que no figura en la lista se conserva', () => {
+    setup({ ...structuredClone(DEFAULT_BILLING_SETTINGS), locale: 'es-419' })
+    expect(trigger('Idioma y región').textContent).toBe('es-419')
+  })
+})
+
