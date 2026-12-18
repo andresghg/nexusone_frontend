@@ -7,10 +7,17 @@ import { AppSidebar } from '@/shared/components/navigation/AppSidebar'
 import { navigationConfig } from '@/config/navigation'
 import { useSidebarState } from '@/hooks/use-sidebar-state'
 import { useTheme } from '@/hooks/use-theme'
-import { filterByPermissions } from '@/lib/navigation-utils'
-import { usePathname } from '@/lib/router-adapter'
+import { filterByPermissions, withBasePath } from '@/lib/navigation-utils'
 import { cn } from '@/lib/utils'
-import type { Permission } from '@/types/navigation'
+import type { OrganizationOption } from '@/shared/components/navigation/OrganizationSwitcher'
+import type { CurrentUser } from '@/shared/types/CurrentUser'
+import type { AppNotification } from '@/features/notifications/types/notification'
+import { SubscriptionBanner } from '@/features/subscriptions/components/SubscriptionBanner'
+import type { SubscriptionAlert } from '@/features/subscriptions/types/subscription'
+import { usePathname } from 'next/navigation'
+import { isBranch, type Permission, type NavigationGroup, type NavigationItem } from '@/types/navigation'
+
+
 
 /**
  * ============================================================================
@@ -27,20 +34,54 @@ import type { Permission } from '@/types/navigation'
  * ============================================================================
  */
 interface DashboardShellProps {
+  slug: string
+  organizations: OrganizationOption[]
+  canCreateOrganization: boolean
   permissions: Permission[]
   children: ReactNode
+  currentUser: CurrentUser
+  lowStockCount: number
+  notifications: AppNotification[]
+  subscriptionAlerts: SubscriptionAlert[]
 }
 
-export function DashboardShell({ permissions, children }: DashboardShellProps) {
-  const pathname = usePathname()
+export function DashboardShell({ slug, organizations, canCreateOrganization, permissions, children, currentUser, lowStockCount, notifications, subscriptionAlerts }: DashboardShellProps) {
+  const basePath = `/dashboard/${slug}`
   const { theme, toggleTheme } = useTheme()
+  const pathname = usePathname()
 
-  const groups = useMemo(
-    () => filterByPermissions(navigationConfig, permissions),
-    [permissions],
-  )
+  const groups = useMemo(() => {
+  const filtered = filterByPermissions(navigationConfig, permissions)
 
-  const sidebar = useSidebarState(groups, pathname)
+  const withBadges: NavigationGroup[] = filtered.map((group) => ({
+    ...group,
+    items: group.items.map((item): NavigationItem => {
+      if (!isBranch(item)) return item
+
+      return {
+        ...item,
+        children: item.children.map((child) =>
+          child.id === 'pos-inventario'
+            ? {
+                ...child,
+                badge:
+                  lowStockCount > 0
+                    ? {
+                        label: String(lowStockCount),
+                        variant: 'destructive' as const,
+                      }
+                    : undefined,
+              }
+            : child,
+        ),
+      }
+    }),
+  }))
+
+  return withBasePath(withBadges, basePath)
+}, [permissions, basePath, lowStockCount])
+
+  const sidebar = useSidebarState(groups, basePath)
 
   return (
     <TooltipProvider>
@@ -54,6 +95,9 @@ export function DashboardShell({ permissions, children }: DashboardShellProps) {
           onCloseMobile={sidebar.closeMobile}
           isGroupOpen={sidebar.isGroupOpen}
           onToggleGroup={sidebar.toggleGroup}
+          organizations={organizations}
+          currentSlug={slug}
+          canCreateOrganization={canCreateOrganization}
         />
 
         <div
@@ -64,11 +108,19 @@ export function DashboardShell({ permissions, children }: DashboardShellProps) {
         >
           <AppNavbar
             groups={groups}
-            pathname={pathname}
+            basePath={basePath}
             onOpenMobile={sidebar.openMobile}
             theme={theme}
             onToggleTheme={toggleTheme}
+            currentUser={currentUser}
+            notifications={notifications}
           />
+
+          {subscriptionAlerts.length > 0 && (
+            <div className="px-4 pt-4 md:px-6 lg:px-8">
+              <SubscriptionBanner alerts={subscriptionAlerts} />
+            </div>
+          )}
 
           <main id="main-content" className="flex-1 p-4 md:p-6 lg:p-8">
             {children}

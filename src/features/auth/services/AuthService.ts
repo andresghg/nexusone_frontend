@@ -21,7 +21,7 @@ class AuthService {
 
     return {
       error: '',
-      success: 'Cuenta Creada Correctamente, revisa tu e-mail'
+      success: 'Cuenta Creada Correctamente'
     };
   }
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { Bell, ChevronRight, Menu, Moon, Plus, Sun } from 'lucide-react'
+import { ChevronRight, Menu, Moon, Plus, Sun } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/shared/components/ui/avatar'
 import { Button } from '@/shared/components/ui/button'
 import {
@@ -16,28 +16,33 @@ import { signOutAction } from '@/features/auth/actions/auth-action'
 import { findBreadcrumbs } from '@/lib/navigation-utils'
 import type { NavigationGroup } from '@/types/navigation'
 import { GlobalSearch } from './GlobalSearch'
+import { NotificationsMenu } from '@/features/notifications/components/NotificationsMenu'
+import type { AppNotification } from '@/features/notifications/types/notification'
+import type { CurrentUser } from '@/shared/types/CurrentUser'
 
 interface AppNavbarProps {
   groups: NavigationGroup[]
-  pathname: string
+  basePath: string
   onOpenMobile: () => void
   theme: 'light' | 'dark'
   onToggleTheme: () => void
+  currentUser: CurrentUser
+  notifications: AppNotification[]
 }
 
 /**
  * Navbar superior — deliberadamente delgado.
- *
+*
  * Cada elemento justifica su existencia:
  * - Botón menú      → imprescindible en móvil (drawer).
  * - Breadcrumb      → orientación cuando el sidebar está colapsado u oculto.
  * - Buscador ⌘K     → acceso rápido cuando haya 15+ módulos.
  * - Nueva factura   → acción principal del POS (la más frecuente del negocio).
- * - Notificaciones  → eventos operativos (stock bajo, cobros).
+ * - Notificaciones  → avisos reales derivados del negocio (facturas vencidas o por vencer, stock bajo).
  * - Tema / usuario  → utilidades de sesión.
  */
-export function AppNavbar({ groups, pathname, onOpenMobile, theme, onToggleTheme }: AppNavbarProps) {
-  const breadcrumbs = findBreadcrumbs(groups, pathname)
+export function AppNavbar({ groups, basePath, onOpenMobile, theme, onToggleTheme, currentUser, notifications }: AppNavbarProps) {
+  const breadcrumbs = findBreadcrumbs(groups, basePath)
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -74,34 +79,13 @@ export function AppNavbar({ groups, pathname, onOpenMobile, theme, onToggleTheme
 
         {/* Acción principal del POS: visible, pero sin competir con la navegación */}
         <Button size="sm" asChild className="hidden h-9 gap-1.5 sm:inline-flex">
-          <AppLink href="/dashboard/pos/facturacion/nueva">
+          <AppLink href={`${basePath}/pos/facturacion/nueva`}>
             <Plus className="size-4" aria-hidden />
             Nueva factura
           </AppLink>
         </Button>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Notificaciones" className="relative size-9">
-              <Bell className="size-4" aria-hidden />
-              <span className="absolute right-2 top-2 size-1.5 rounded-full bg-destructive" aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-72">
-            <DropdownMenuLabel>Notificaciones</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="flex-col items-start gap-1">
-              <span className="text-sm font-medium">Stock bajo</span>
-              <span className="text-xs text-muted-foreground">
-                3 productos por debajo del mínimo
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem className="flex-col items-start gap-1">
-              <span className="text-sm font-medium">Factura por vencer</span>
-              <span className="text-xs text-muted-foreground">F-0042 vence mañana</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <NotificationsMenu notifications={notifications} />
 
         <Button
           variant="ghost"
@@ -117,14 +101,14 @@ export function AppNavbar({ groups, pathname, onOpenMobile, theme, onToggleTheme
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Perfil de usuario" className="size-9">
               <Avatar className="size-7">
-                <AvatarFallback className="text-xs">AG</AvatarFallback>
+                <AvatarFallback className="text-xs">{currentUser.name?.charAt(0)}</AvatarFallback>
               </Avatar>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuLabel>
-              <p className="text-sm font-medium">Ana García</p>
-              <p className="text-xs font-normal text-muted-foreground">ana@nexusone.co — Admin</p>
+              <p className="text-sm font-medium">{currentUser.name}</p>
+              <p className="text-xs font-normal text-muted-foreground">{currentUser.email} — {currentUser.roleLabel}</p>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem>Mi perfil</DropdownMenuItem>

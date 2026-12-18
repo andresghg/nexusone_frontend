@@ -1,3 +1,4 @@
+import 'server-only'
 import { and, desc, eq, gt, isNull } from 'drizzle-orm'
 import { db } from '@/db'
 import { organizationInvitations, organizationMembers, organizations } from '@/db/schema'
@@ -16,6 +17,7 @@ export type ValidInvitation = {
   organizationId: string
   organizationName: string
   role: string
+  organizationSlug: string
 }
 
 export interface IInvitationRepository {
@@ -77,6 +79,7 @@ class InvitationRepository implements IInvitationRepository {
       organizationId: organizationInvitations.organizationId,
       organizationName: organizations.name,
       role: organizationInvitations.role,
+      organizationSlug: organizations.slug,
     })
     .from(organizationInvitations)
     .innerJoin(organizations, eq(organizations.id, organizationInvitations.organizationId))

@@ -1,23 +1,20 @@
+import 'server-only'
 import { cache } from 'react'
 import { redirect } from 'next/navigation'
 import type { Permission } from '@/types/navigation'
 import { organizationRepository } from '../services/OrganizationRepository'
-import { resolvePermissions } from '../permissions'
-import { getCurrentOrganization } from './getCurrentOrganization'
+import { buildModuleAccessMap } from '@/features/subscriptions/utils/moduleAccessMap'
+import { resolvePermissionsWithAccess } from '../permissions'
+import { getActiveOrganization } from './getActiveOrganization'
 
-export const getCurrentAccess = cache(async () => {
-  const { user, organization } = await getCurrentOrganization()
-
-  // Sin empresa: solo puede registrarla
-  if (!organization) {
-    return { user, organization: null, permissions: ['config.empresa.read'] as Permission[] }
-  }
-
-  const modules = await organizationRepository.findEnabledModuleKeys(organization.id)
-  return { user, organization, permissions: resolvePermissions(organization.role, modules) }
+export const getCurrentAccess = cache(async (slug: string) => {
+  const { user, organization } = await getActiveOrganization(slug)
+  const moduleRecords = await organizationRepository.findModules(organization.id)
+  const permissions = resolvePermissionsWithAccess(organization.role, buildModuleAccessMap(moduleRecords, new Date()))
+  return { user, organization, permissions, moduleRecords }
 })
 
-export async function requirePermission(permission: Permission) {
-  const { permissions } = await getCurrentAccess()
-  if (!permissions.includes(permission)) redirect('/dashboard')
+export async function requirePermission(slug: string, permission: Permission) {
+  const { permissions } = await getCurrentAccess(slug)
+  if (!permissions.includes(permission)) redirect(`/dashboard/${slug}`)
 }

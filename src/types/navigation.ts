@@ -22,14 +22,22 @@ export const PERMISSIONS = [
   'dashboard.read',
   'pos.facturacion.read',
   'pos.facturacion.create',
+  'pos.facturacion.configure',
+  'pos.facturacion.void',
+  'pos.facturacion.adjust',
+  'pos.clientes.read',
+  'pos.clientes.write',
   'pos.inventario.read',
-  'gestion.calendario.read',
+  'pos.inventario.write',
+  'gestion.agenda.read',
+  'gestion.agenda.write',
   'gestion.tareas.read',
   'gestion.mensajeria.read',
   'finanzas.bancos.read',
   'finanzas.reportes.read',
   'config.empresa.read',
   'config.usuarios.read',
+  'config.suscripcion.read',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]

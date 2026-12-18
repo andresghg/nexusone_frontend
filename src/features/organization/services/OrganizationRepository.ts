@@ -1,9 +1,10 @@
+import 'server-only'
 import { eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { organizations, organizationMembers, organizationModules } from '@/db/schema'
-
-// Alinea estas claves con los grupos de config/navigation.ts
-export const INITIAL_MODULES = ['pos', 'gestion', 'finanzas'] as const
+import { TRIAL_DAYS } from '@/features/subscriptions/constants'
+import type { ModuleRecord } from '@/features/subscriptions/types/subscription'
+import { initialModuleRows } from '@/features/subscriptions/utils/trial'
 
 export type OrganizationData = {
   name: string
@@ -23,21 +24,22 @@ export type OrganizationWithRole = Omit<
 > & { role: string }
 
 export interface IOrganizationRepository {
-  findByUserId(userId: string): Promise<OrganizationWithRole | undefined>
+  findByUserAndId(userId: string, organizationId: string): Promise<OrganizationWithRole | undefined>
   slugExists(slug: string): Promise<boolean>
   create(input: OrganizationData & { slug: string; ownerUserId: string }): Promise<{ id: string; slug: string }>
-  findEnabledModuleKeys(organizationId: string): Promise<string[]>
+  /** Todos los módulos guardados de la empresa, con hasta cuándo están pagados. */
+  findModules(organizationId: string): Promise<ModuleRecord[]>
   update(id: string, data: OrganizationData): Promise<void>
+  findAllByUserId(userId: string): Promise<OrganizationWithRole[]>
+  findByUserAndSlug(userId: string, slug: string): Promise<OrganizationWithRole | undefined>
 }
 
 class OrganizationRepository implements IOrganizationRepository {
- async findByUserId(userId: string) {
+ async findByUserAndId(userId: string, organizationId: string) {
   const membership = await db.query.organizationMembers.findFirst({
-    where: { userId },
+    where: { userId, organizationId },
     with: {
-      organization: {
-        columns: { createdAt: false, updatedAt: false, ownerUserId: false },
-      },
+      organization: { columns: { createdAt: false, updatedAt: false, ownerUserId: false } },
     },
   })
   if (!membership?.organization) return undefined
@@ -56,9 +58,13 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
         .values({ organizationId: org.id, userId: input.ownerUserId, role: 'owner' })
         .onConflictDoNothing()
 
-      await tx.insert(organizationModules).values(
-        INITIAL_MODULES.map((moduleKey) => ({ organizationId: org.id, moduleKey })),
-      )
+      // Sin prueba gratis la empresa nace sin módulos: se contratan desde Suscripción
+      const modules = initialModuleRows(new Date(), TRIAL_DAYS)
+      if (modules.length > 0) {
+        await tx.insert(organizationModules).values(
+          modules.map((module) => ({ organizationId: org.id, moduleKey: module.moduleKey, paidUntil: module.paidUntil })),
+        )
+      }
       return org
     })
   }
@@ -71,12 +77,15 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
     return !!row
   }
 
-  async findEnabledModuleKeys(organizationId: string) {
-    const rows = await db.query.organizationModules.findMany({
-      where: { organizationId, enabled: true },
-      columns: { moduleKey: true },
-    })
-    return rows.map((r) => r.moduleKey)
+  async findModules(organizationId: string): Promise<ModuleRecord[]> {
+    return db
+      .select({
+        moduleKey: organizationModules.moduleKey,
+        enabled: organizationModules.enabled,
+        paidUntil: organizationModules.paidUntil,
+      })
+      .from(organizationModules)
+      .where(eq(organizationModules.organizationId, organizationId))
   }
 
   async update(id: string, data: OrganizationData) {
@@ -84,6 +93,34 @@ async create(input: OrganizationData & { slug: string; ownerUserId: string }) {
       .set({ ...data, updatedAt: new Date() })
       .where(eq(organizations.id, id))
   }
+
+  async findAllByUserId(userId: string) {
+  const memberships = await db.query.organizationMembers.findMany({
+    where: { userId },
+    with: {
+      organization: { columns: { createdAt: false, updatedAt: false, ownerUserId: false } },
+    },
+    orderBy: { createdAt: 'asc' },
+  })
+  return memberships.flatMap((m) =>
+    m.organization ? [{ ...m.organization, role: m.role }] : [],
+  )
+  }
+
+  async findByUserAndSlug(userId: string, slug: string) {
+    const org = await db.query.organizations.findFirst({
+      where: { slug },
+      columns: { createdAt: false, updatedAt: false, ownerUserId: false },
+    })
+    if (!org) return undefined
+
+    const membership = await db.query.organizationMembers.findFirst({
+      where: { organizationId: org.id, userId },
+      columns: { role: true },
+    })
+    return membership ? { ...org, role: membership.role } : undefined
+  }
 }
 
 export const organizationRepository = new OrganizationRepository()
+
